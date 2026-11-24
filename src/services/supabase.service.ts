@@ -5,6 +5,19 @@ import { Store } from './store.service';
 import { BillData } from './history.service';
 import { MeterPhotoRecord } from './indexed-db.service';
 import { OcrFeedbackEntry } from '../models';
+import {
+  SupabaseBillRowSchema,
+  SupabaseHiddenFromTechUtilitySchema,
+  SupabaseMeterPhotoRowSchema,
+  SupabaseRealtimeRecordSchema,
+  SupabaseStoreRowSchema,
+} from '../models/schemas/supabase.schema';
+
+export interface SupabasePhotoChangePayload {
+  eventType?: string;
+  old?: { id?: string; store_id?: string };
+  new?: Record<string, unknown>;
+}
 
 export interface SupabaseSyncState {
   connected: boolean;
@@ -179,12 +192,14 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       if (nextVal) return nextVal;
     }
     if (typeof window !== 'undefined') {
-      const w = window as any;
-      const wVal = w.process?.env?.[name];
+      const w = window as unknown as Record<string, unknown>;
+      const wProcess = w['process'] as { env?: Record<string, string | undefined> } | undefined;
+      const wVal = wProcess?.env?.[name];
       if (wVal) return wVal;
-      const wNextVal = w.process?.env?.[`NEXT_PUBLIC_${name}`];
+      const wNextVal = wProcess?.env?.[`NEXT_PUBLIC_${name}`];
       if (wNextVal) return wNextVal;
-      if (w[`__${name}__`]) return w[`__${name}__`];
+      const globalKey = w[`__${name}__`];
+      if (typeof globalKey === 'string' && globalKey) return globalKey;
     }
     return fallback;
   }
@@ -241,7 +256,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       this.addLog('Conexão ativa com o banco PostgreSQL do Supabase.');
       return { connected: true, tableReady: true };
 
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('Falha de rede ao conectar com Supabase:', err);
       this.isConnected.set(false);
       this.isTableReady.set(false);
@@ -334,7 +349,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   async fetchStores(): Promise<Store[] | null> {
     try {
       const client = this.getClient();
-      let allRows: any[] = [];
+      const allRows: unknown[] = [];
       let from = 0;
       const pageSize = 1000;
 
@@ -351,24 +366,31 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         }
 
         if (!data || data.length === 0) break;
-        allRows = allRows.concat(data);
+        allRows.push(...data);
         if (data.length < pageSize) break;
         from += pageSize;
       }
 
-      return allRows.map((row: any) => ({
-        id: String(row.id),
-        luc: String(row.luc),
-        contrato: row.contrato ? String(row.contrato) : undefined,
-        name: String(row.name),
-        routeOrder: row.route_order !== undefined && row.route_order !== null ? Number(row.route_order) : undefined,
-        active: row.active !== false,
-        deactivatedAt: row.deactivated_at || undefined,
-        deactivationReason: row.deactivation_reason || undefined,
-        usesLuz: row.uses_luz !== false,
-        usesAgua: row.uses_agua !== false,
-        usesGas: row.uses_gas === true
-      }));
+      const stores: Store[] = [];
+      for (const rawRow of allRows) {
+        const parsed = SupabaseStoreRowSchema.safeParse(rawRow);
+        if (!parsed.success) continue;
+        const row = parsed.data;
+        stores.push({
+          id: row.id,
+          luc: row.luc,
+          contrato: row.contrato !== undefined && row.contrato !== null && row.contrato !== '' ? String(row.contrato) : undefined,
+          name: row.name,
+          routeOrder: row.route_order !== undefined && row.route_order !== null ? Number(row.route_order) : undefined,
+          active: row.active !== false,
+          deactivatedAt: row.deactivated_at || undefined,
+          deactivationReason: row.deactivation_reason || undefined,
+          usesLuz: row.uses_luz !== false,
+          usesAgua: row.uses_agua !== false,
+          usesGas: row.uses_gas === true
+        });
+      }
+      return stores;
     } catch {
       return null;
     }
@@ -566,7 +588,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   async fetchMeterPhotos(type: string, month: string): Promise<Record<string, MeterPhotoRecord>> {
     try {
       const client = this.getClient();
-      let allRows: any[] = [];
+      const allRows: unknown[] = [];
       let from = 0;
       const pageSize = 1000;
 
@@ -578,13 +600,16 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
           .range(from, from + pageSize - 1);
 
         if (error || !data || data.length === 0) break;
-        allRows = allRows.concat(data);
+        allRows.push(...data);
         if (data.length < pageSize) break;
         from += pageSize;
       }
 
       const map: Record<string, MeterPhotoRecord> = {};
-      for (const row of allRows) {
+      for (const rawRow of allRows) {
+        const parsed = SupabaseMeterPhotoRowSchema.safeParse(rawRow);
+        if (!parsed.success) continue;
+        const row = parsed.data;
         map[row.store_id] = {
           id: row.id,
           type: row.type,
@@ -611,7 +636,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   async fetchAllBills(): Promise<Record<string, BillData> | null> {
     try {
       const client = this.getClient();
-      let allRows: any[] = [];
+      const allRows: unknown[] = [];
       let from = 0;
       const pageSize = 1000;
 
@@ -627,17 +652,22 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         }
 
         if (!data || data.length === 0) break;
-        allRows = allRows.concat(data);
+        allRows.push(...data);
         if (data.length < pageSize) break;
         from += pageSize;
       }
 
       const map: Record<string, BillData> = {};
-      for (const row of allRows) {
-        if (row.type === 'config' || String(row.id || '').startsWith('__')) {
+      for (const rawRow of allRows) {
+        const parsed = SupabaseBillRowSchema.safeParse(rawRow);
+        if (!parsed.success) continue;
+        const row = parsed.data;
+        if (row.type === 'config' || row.id.startsWith('__')) {
           continue;
         }
-        map[row.id] = row.data as BillData;
+        if (row.data) {
+          map[row.id] = row.data as unknown as BillData;
+        }
       }
       return map;
     } catch {
@@ -700,8 +730,10 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         'postgres_changes',
         { event: '*', schema: 'public', table: 'bills' },
         (payload) => {
-          const recId = String((payload.new as any)?.id || (payload.old as any)?.id || '');
-          const recType = (payload.new as any)?.type || (payload.old as any)?.type;
+          const newRec = SupabaseRealtimeRecordSchema.safeParse(payload.new);
+          const oldRec = SupabaseRealtimeRecordSchema.safeParse(payload.old);
+          const recId = String((newRec.success ? newRec.data.id : undefined) ?? (oldRec.success ? oldRec.data.id : undefined) ?? '');
+          const recType = (newRec.success ? newRec.data.type : undefined) ?? (oldRec.success ? oldRec.data.type : undefined);
           if (recType === 'config' || recId.startsWith('__')) {
             return;
           }
@@ -721,7 +753,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   /**
    * Inscreve-se nas alterações em tempo real da tabela "meter_photos"
    */
-  subscribeToPhotos(onChange: (payload?: any) => void): () => void {
+  subscribeToPhotos(onChange: (payload?: SupabasePhotoChangePayload) => void): () => void {
     const client = this.getClient();
     const channelName = `photos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const channel = client
@@ -731,7 +763,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         { event: '*', schema: 'public', table: 'meter_photos' },
         (payload) => {
           this.addLog(`⚡ Alteração em tempo real recebida na tabela "meter_photos" (${payload.eventType}).`);
-          onChange(payload);
+          onChange(payload as unknown as SupabasePhotoChangePayload);
         }
       )
       .subscribe();
@@ -933,11 +965,12 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       if (!error && data && data.data) {
         const raw = data.data;
         if (raw.byUtility && typeof raw.byUtility === 'object') {
-          const norm = (u: any) => ({
-            hiddenIds: Array.isArray(u?.hiddenIds) ? u.hiddenIds.map(String) : [],
-            hiddenLucs: Array.isArray(u?.hiddenLucs) ? u.hiddenLucs.map(String) : [],
-            hiddenContratos: Array.isArray(u?.hiddenContratos) ? u.hiddenContratos.map(String) : []
-          });
+          const norm = (u: unknown) => {
+            const parsed = SupabaseHiddenFromTechUtilitySchema.safeParse(u);
+            return parsed.success
+              ? parsed.data
+              : { hiddenIds: [], hiddenLucs: [], hiddenContratos: [] };
+          };
           return {
             version: 2,
             byUtility: {

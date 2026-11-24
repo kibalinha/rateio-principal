@@ -6,7 +6,7 @@ import { SkippedImportLine, parseMonthlyStoreListText } from './store-import.hel
 
 export interface ParsedSheetGrid {
   name: string;
-  grid: any[][];
+  grid: unknown[][];
 }
 
 export interface DetectedMonthBlock {
@@ -36,7 +36,7 @@ export interface SmartTableExtraction {
   monthBlocks: DetectedMonthBlock[];
   selectedBlockId: string | null;
   headers: string[];
-  rows: Record<string, any>[];
+  rows: Record<string, unknown>[];
   suggestedMappings: Record<string, string>;
   billSummary: ExtractedBillSummary | null;
   ignoredNoiseRows: number;
@@ -86,7 +86,7 @@ const NOISE_ROW_PREFIXES = [
   'total recuperado'
 ];
 
-export function normalizeHeaderText(val: any): string {
+export function normalizeHeaderText(val: unknown): string {
   return String(val ?? '')
     .toLowerCase()
     .normalize('NFD')
@@ -106,7 +106,7 @@ function stripExcelAutoNumberSuffix(normHeader: string): string {
   return normHeader.replace(/([a-z)%$])\d+$/i, '$1').trim();
 }
 
-export function parseCellNumber(val: any): number | null {
+export function parseCellNumber(val: unknown): number | null {
   if (val === undefined || val === null) return null;
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
   const str = String(val).trim();
@@ -123,7 +123,7 @@ export function extractSheetsFromWorkbook(workbook: XLSX.WorkBook): ParsedSheetG
   return (workbook.SheetNames || []).map(name => {
     const ws = workbook.Sheets[name];
     const grid = ws
-      ? (XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true }) as any[][])
+      ? (XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true }) as unknown[][])
       : [];
     return { name, grid };
   });
@@ -338,7 +338,7 @@ function classifyHeaderCell(cellText: string): string | null {
   return null;
 }
 
-export function findHeaderRowIndex(grid: any[][]): number {
+export function findHeaderRowIndex(grid: unknown[][]): number {
   if (!grid || grid.length === 0) return -1;
 
   const limit = Math.min(grid.length, 85);
@@ -395,7 +395,7 @@ export function findHeaderRowIndex(grid: any[][]): number {
   return bestRow;
 }
 
-function parseMonthBannerCell(val: any): { id: string; label: string; monthNumber: number | null; year: number | null } | null {
+function parseMonthBannerCell(val: unknown): { id: string; label: string; monthNumber: number | null; year: number | null } | null {
   const raw = String(val ?? '').trim();
   if (!raw || raw.length > 30) return null;
   const norm = normalizeHeaderText(raw);
@@ -445,7 +445,7 @@ function parseMonthBannerCell(val: any): { id: string; label: string; monthNumbe
   return null;
 }
 
-export function detectYearFromTopRows(grid: any[][], headerRowIndex: number): number | null {
+export function detectYearFromTopRows(grid: unknown[][], headerRowIndex: number): number | null {
   const limit = Math.min(grid.length, Math.max(headerRowIndex, 5));
   for (let r = 0; r < limit; r++) {
     const row = grid[r] || [];
@@ -457,7 +457,7 @@ export function detectYearFromTopRows(grid: any[][], headerRowIndex: number): nu
   return null;
 }
 
-export function detectMonthBlocks(grid: any[][], headerRowIndex: number): DetectedMonthBlock[] {
+export function detectMonthBlocks(grid: unknown[][], headerRowIndex: number): DetectedMonthBlock[] {
   if (headerRowIndex <= 0) return [];
 
   const maxCols = grid.reduce((m, r) => Math.max(m, Array.isArray(r) ? r.length : 0), 0);
@@ -556,7 +556,7 @@ function isNoiseRowValues(values: string[]): boolean {
 }
 
 export function extractBillSummaryForBlock(
-  grid: any[][],
+  grid: unknown[][],
   headerRowIndex: number,
   block: DetectedMonthBlock,
   utilityType: UtilityType | null
@@ -690,7 +690,7 @@ export function extractBillSummaryForBlock(
 
 export function autoMapColumns(
   headers: string[],
-  rows: Record<string, any>[],
+  rows: Record<string, unknown>[],
   knownStores: Store[] = []
 ): Record<string, string> {
   const mappings: Record<string, string> = {
@@ -905,7 +905,7 @@ export function autoMapColumns(
 }
 
 export function extractSmartTableFromGrid(
-  grid: any[][],
+  grid: unknown[][],
   options: {
     selectedMonth?: string;
     requestedBlockId?: string | null;
@@ -1029,7 +1029,7 @@ export function extractSmartTableFromGrid(
   }
 
   const dataStartRow = headerRowIndex >= 0 ? headerRowIndex + 1 : 0;
-  const rows: Record<string, any>[] = [];
+  const rows: Record<string, unknown>[] = [];
   let ignoredNoiseRows = 0;
 
   for (let r = dataStartRow; r < grid.length; r++) {
@@ -1046,7 +1046,7 @@ export function extractSmartTableFromGrid(
       continue;
     }
 
-    const obj: Record<string, any> = {};
+    const obj: Record<string, unknown> = {};
     headers.forEach((h, i) => {
       obj[h] = extractedVals[i] ?? '';
     });
@@ -1079,7 +1079,7 @@ export function extractSmartTableFromGrid(
  * incluindo planilhas mestres desorganizadas (ex: RATEIO ENERGIA 2026 com 35 linhas de resumo no topo
  * e 12 meses horizontais), ou delega ao parser de texto rápido quando não houver cabeçalho estruturado.
  */
-export function extractMonthlyStoreRowsFromGrid(grid: any[][]): SmartMonthlyStoreExtraction {
+export function extractMonthlyStoreRowsFromGrid(grid: unknown[][]): SmartMonthlyStoreExtraction {
   if (!grid || grid.length === 0) {
     return {
       rows: [],

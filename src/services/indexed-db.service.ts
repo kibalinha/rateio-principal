@@ -2,9 +2,18 @@ import { Injectable, signal, computed, inject } from '@angular/core';
 import { BillData } from './history.service';
 import { SupabaseService } from './supabase.service';
 
-import { SyncQueueItem, MeterPhotoRecord, StorageQuotaInfo } from '../models';
+import { SyncQueueItem, MeterPhotoRecord, StorageQuotaInfo, Store } from '../models';
 
 export type { SyncQueueItem, MeterPhotoRecord, StorageQuotaInfo };
+
+type StoredBillRecord = BillData & { id: string; synced?: boolean };
+
+interface PendingPhotoDeletion {
+  id: string;
+  type: string;
+  month: string;
+  storeId: string;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -184,13 +193,13 @@ export class IndexedDbService {
       // Migrate history bills
       const localHistory = localStorage.getItem('shop_rateio_history');
       if (localHistory) {
-        const parsed = JSON.parse(localHistory);
+        const parsed = JSON.parse(localHistory) as Record<string, unknown>;
         for (const [key, billData] of Object.entries(parsed)) {
           const existing = await this.getBillById(key);
-          if (!existing) {
+          if (!existing && billData && typeof billData === 'object') {
             await this.putRecord('bills', {
               id: key,
-              ...(billData as any),
+              ...(billData as Partial<BillData>),
               synced: true
             });
           }
@@ -286,7 +295,7 @@ export class IndexedDbService {
   }
 
   // --- STORES CACHE IN INDEXEDDB ---
-  async saveStores(stores: any[]): Promise<void> {
+  async saveStores(stores: Store[]): Promise<void> {
     try {
       const db = await this.ensureStoreExists('stores');
       const tx = db.transaction('stores', 'readwrite');
@@ -329,9 +338,9 @@ export class IndexedDbService {
     }
   }
 
-  async getStores(): Promise<any[]> {
+  async getStores(): Promise<Store[]> {
     try {
-      return await this.getAllRecords<any>('stores');
+      return await this.getAllRecords<Store>('stores');
     } catch {
       return [];
     }
@@ -362,7 +371,7 @@ export class IndexedDbService {
 
   async getAllBills(): Promise<Record<string, BillData>> {
     try {
-      const records = await this.getAllRecords<any>('bills');
+      const records = await this.getAllRecords<StoredBillRecord>('bills');
       const result: Record<string, BillData> = {};
       records.forEach(r => {
         if (r.id) {
@@ -718,9 +727,9 @@ export class IndexedDbService {
     try {
       const key = 'shop_rateio_pending_photo_deletions';
       const raw = localStorage.getItem(key);
-      const list = raw ? JSON.parse(raw) : [];
-      const item = { id: `${type}_${month}_${storeId}`, type, month, storeId };
-      if (!list.some((x: any) => x.id === item.id)) {
+      const list: PendingPhotoDeletion[] = raw ? (JSON.parse(raw) as PendingPhotoDeletion[]) : [];
+      const item: PendingPhotoDeletion = { id: `${type}_${month}_${storeId}`, type, month, storeId };
+      if (!list.some((x) => x.id === item.id)) {
         list.push(item);
         localStorage.setItem(key, JSON.stringify(list));
       }
@@ -735,10 +744,10 @@ export class IndexedDbService {
       const key = 'shop_rateio_pending_photo_deletions';
       const raw = localStorage.getItem(key);
       if (!raw) return 0;
-      const list = JSON.parse(raw);
+      const list = JSON.parse(raw) as PendingPhotoDeletion[];
       if (!Array.isArray(list) || list.length === 0) return 0;
 
-      const remaining: any[] = [];
+      const remaining: PendingPhotoDeletion[] = [];
       let deletedCount = 0;
       for (const item of list) {
         try {
@@ -886,7 +895,7 @@ export class IndexedDbService {
     });
   }
 
-  private async getBillById(id: string): Promise<any | null> {
+  private async getBillById(id: string): Promise<StoredBillRecord | null> {
     try {
       const db = await this.ensureStoreExists('bills');
       return await new Promise((resolve) => {
@@ -932,7 +941,7 @@ export class IndexedDbService {
     }
   }
 
-  private async putRecord(storeName: string, item: any): Promise<void> {
+  private async putRecord<T>(storeName: string, item: T): Promise<void> {
     const db = await this.ensureStoreExists(storeName);
     return new Promise((resolve, reject) => {
       try {

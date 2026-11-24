@@ -119,6 +119,13 @@ export function mergeBillData(
   };
 }
 
+type SyncAwareBillData = BillData & { _pendingSync?: boolean };
+type LegacyStoreReading = StoreReading & {
+  consumption?: number;
+  storeLuc?: string;
+  name?: string;
+};
+
 @Injectable({
   providedIn: 'root'
 })
@@ -129,21 +136,21 @@ export class HistoryService {
     try {
       return inject(IndexedDbService);
     } catch {
-      return {} as any;
+      return {} as IndexedDbService;
     }
   })();
   readonly supabase: SupabaseService = (() => {
     try {
       return inject(SupabaseService);
     } catch {
-      return {} as any;
+      return {} as SupabaseService;
     }
   })();
   readonly storeService: StoreService = (() => {
     try {
       return inject(StoreService);
     } catch {
-      return {} as any;
+      return {} as StoreService;
     }
   })();
 
@@ -167,7 +174,7 @@ export class HistoryService {
   readonly bills = computed(() => this.billsSignal());
 
   constructor() {
-    if (typeof (this.supabase as any)?.subscribeToBills === 'function') {
+    if (typeof this.supabase?.subscribeToBills === 'function') {
       this.syncWithSupabaseOnStart();
       this.setupRealtimeSync();
     }
@@ -193,7 +200,7 @@ export class HistoryService {
         const merged: Record<string, BillData> = {};
         for (const [k, v] of Object.entries(remoteBills)) {
           if (!k.startsWith('__')) {
-            const { _pendingSync, ...cleanRemote } = (v || {}) as any;
+            const { _pendingSync, ...cleanRemote } = ((v || {}) as SyncAwareBillData);
             merged[k] = cleanRemote as BillData;
           }
         }
@@ -202,7 +209,7 @@ export class HistoryService {
           const remoteItem = merged[k];
           if (remoteItem) {
             const { merged: mergedBill, shouldSyncRemote } = mergeBillData(v, remoteItem);
-            const { _pendingSync, ...cleanMerged } = mergedBill as any;
+            const { _pendingSync, ...cleanMerged } = mergedBill as SyncAwareBillData;
             merged[k] = cleanMerged as BillData;
             if (shouldSyncRemote) {
               const [uType, uMonth] = k.split('_');
@@ -210,18 +217,18 @@ export class HistoryService {
                 this.supabase.syncBill(uType, uMonth, cleanMerged as BillData).catch(() => {});
               }
             }
-          } else if ((v as any)?._pendingSync === true) {
+          } else if ((v as SyncAwareBillData)?._pendingSync === true) {
             // Existe apenas localmente e ainda não foi sincronizado (criado offline)
             merged[k] = v;
             const [uType, uMonth] = k.split('_');
             if (uType && uMonth) {
-              const { _pendingSync, ...cleanLocal } = v as any;
+              const { _pendingSync, ...cleanLocal } = v as SyncAwareBillData;
               this.supabase.syncBill(uType, uMonth, cleanLocal as BillData).then(ok => {
                 if (ok) {
                   this.billsSignal.update(curr => {
                     const cur = curr[k];
                     if (!cur) return curr;
-                    const { _pendingSync: _drop, ...rest } = cur as any;
+                    const { _pendingSync: _drop, ...rest } = cur as SyncAwareBillData;
                     return { ...curr, [k]: rest as BillData };
                   });
                 }
@@ -309,15 +316,15 @@ export class HistoryService {
       }
     }
 
-    const updated: BillData = {
+    const updated: SyncAwareBillData = {
       ...data,
       readings: stampedReadings,
       version: nextVersion,
       clientSessionId: this.indexedDb.clientSessionId,
       lastModifiedMs: nowMs,
-      lastUpdated: new Date(nowMs).toISOString()
+      lastUpdated: new Date(nowMs).toISOString(),
+      _pendingSync: true
     };
-    (updated as any)._pendingSync = true;
     
     this.billsSignal.update(curr => ({
       ...curr,
@@ -338,13 +345,13 @@ export class HistoryService {
     });
 
     // Sincroniza em nuvem no Supabase (sem gravar _pendingSync: true no JSON remoto)
-    const { _pendingSync: _omitPending, ...cloudPayload } = updated as any;
+    const { _pendingSync: _omitPending, ...cloudPayload } = updated;
     this.supabase.syncBill(type, month, cloudPayload as BillData).then(success => {
       if (success) {
-        (updated as any)._pendingSync = false;
-        const current = this.billsSignal()[key];
+        updated._pendingSync = false;
+        const current = this.billsSignal()[key] as SyncAwareBillData | undefined;
         if (current && current.version === updated.version) {
-          (current as any)._pendingSync = false;
+          current._pendingSync = false;
           if (typeof localStorage !== 'undefined') {
             try {
               localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.billsSignal()));
@@ -486,8 +493,8 @@ export class HistoryService {
     // Ordena os meses do mais recente para o mais antigo (ex.: 2026-10, 2026-09, 2026-08...)
     pastMonths.sort().reverse();
 
-    const monthlyLists = typeof (this.storeService as any)?.monthlyStoreLists === 'function'
-      ? (this.storeService as any).monthlyStoreLists()
+    const monthlyLists: Record<string, string[]> = typeof this.storeService?.monthlyStoreLists === 'function'
+      ? this.storeService.monthlyStoreLists()
       : {};
     const hasAnyMonthlyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(prefix));
     const hasAnyRegisteredPriorMonth = hasAnyMonthlyListsForType && pastMonths.some(pm => {
@@ -523,7 +530,7 @@ export class HistoryService {
       if (!bill || !bill.readings) continue;
 
       // Tarifa unitária do mês histórico para cálculo do custo caso não esteja gravado diretamente
-      const totalBill = (bill.costItems || []).reduce((acc: number, item: any) => acc + parsePtBrNumber(item?.value), 0);
+      const totalBill = (bill.costItems || []).reduce((acc: number, item) => acc + parsePtBrNumber(item?.value), 0);
       let totalConsumption = 0;
       if (type === 'luz') {
         const c = bill.consumptionInput || {};
@@ -544,25 +551,26 @@ export class HistoryService {
         let consumption = 0;
         let cost = 0;
         if (typeof r === 'object' && r !== null) {
-          reading = Number((r as any).reading) || 0;
-          consumption = Number((r as any).calculatedConsumption ?? (r as any).consumption) || 0;
-          const rawCons = Number((r as any).rawConsumption) || 0;
+          const rec = r as LegacyStoreReading;
+          reading = Number(rec.reading) || 0;
+          consumption = Number(rec.calculatedConsumption ?? rec.consumption) || 0;
+          const rawCons = Number(rec.rawConsumption) || 0;
           const consToCheck = rawCons > 0 ? rawCons : consumption;
-          const c = Number((r as any).constant) || 1;
-          const adj = Number((r as any).adjustment) || (type === 'gas' ? 1.347 : 1);
-          const fcm = type === 'gas' ? (Number((r as any).fcm) || 1.0727) : 1;
-          const hasVirtual = (r as any).virtual !== undefined && (r as any).virtual !== null && (r as any).virtual !== '';
+          const c = Number(rec.constant) || 1;
+          const adj = Number(rec.adjustment) || (type === 'gas' ? 1.347 : 1);
+          const fcm = type === 'gas' ? (Number(rec.fcm) || 1.0727) : 1;
+          const hasVirtual = rec.virtual !== undefined && rec.virtual !== null && String(rec.virtual) !== '';
 
           if (isBaselinePointerOnlyMonth || isLikelyOdometerAsConsumption(reading, consToCheck, c, adj, fcm, hasVirtual)) {
             // Mês-base não cadastrado na utilidade ou odômetro gravado como consumo:
             // preserva apenas o ponteiro físico (reading) para cálculo de diferença, zerando consumo/custo anterior.
             consumption = 0;
             cost = 0;
-          } else if ((r as any).cost !== undefined && (r as any).cost !== null && !isNaN(Number((r as any).cost))) {
-            cost = Number((r as any).cost);
+          } else if (rec.cost !== undefined && rec.cost !== null && !isNaN(Number(rec.cost))) {
+            cost = Number(rec.cost);
           } else {
-            const fluxo = Number((r as any).fluxoCost) || 0;
-            const adjAdd = Number((r as any).adjustmentAdd) || 0;
+            const fluxo = Number(rec.fluxoCost) || 0;
+            const adjAdd = Number(rec.adjustmentAdd) || 0;
             cost = (consumption * unitPrice) + fluxo + adjAdd;
           }
         } else if (typeof r === 'number') {
@@ -581,11 +589,12 @@ export class HistoryService {
         }
 
         // Recupera metadados salvos na própria leitura ou mapeados pelo ID
-        const storeLuc = (r && typeof r === 'object') ? ((r as any).luc || (r as any).storeLuc) : undefined;
+        const recObj = (r && typeof r === 'object') ? (r as LegacyStoreReading) : null;
+        const storeLuc = recObj ? (recObj.luc || recObj.storeLuc) : undefined;
         const normLuc = storeLuc ? normalizeLuc(storeLuc) : (idToLuc.get(storeId) || '');
-        const storeContrato = (r && typeof r === 'object') ? (r as any).contrato : undefined;
+        const storeContrato = recObj ? recObj.contrato : undefined;
         const normContrato = storeContrato ? normalizeContract(storeContrato) : (idToContrato.get(storeId) || '');
-        const storeName = (r && typeof r === 'object') ? ((r as any).storeName || (r as any).name) : undefined;
+        const storeName = recObj ? (recObj.storeName || recObj.name) : undefined;
         const normName = storeName ? normalizeStoreName(storeName) : (idToName.get(storeId) || '');
 
         const hasValidData = reading > 0 || consumption > 0 || cost > 0;

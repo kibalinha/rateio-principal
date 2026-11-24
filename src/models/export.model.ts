@@ -32,6 +32,34 @@ export interface StoreVoucherData {
   issueDate?: string;
 }
 
+export interface CalculatorExportRow {
+  storeId: string;
+  luc: string;
+  contrato?: string;
+  storeName: string;
+  prevReading?: number;
+  prevConsumption?: number;
+  currentReading?: number;
+  isRollover?: boolean;
+  constant?: number;
+  adjustment?: number;
+  adjustmentAdd?: number;
+  fcm?: number;
+  rawConsumption?: number;
+  gasFactor?: number;
+  virtual?: number | null;
+  consumption: number;
+  variation?: number;
+  fluxoCost?: number;
+  prevCost?: number;
+  cost: number;
+  originalCost?: number;
+  excludedFromBill?: boolean;
+  isJustified?: boolean;
+  justificationReason?: string;
+  note?: string;
+}
+
 export interface CalculatorExcelOptions {
   utilityType: UtilityType;
   utilityLabel: string;
@@ -43,8 +71,8 @@ export interface CalculatorExcelOptions {
   totalDistributedCost: number;
   totalStoreConsumption: number;
   costItems: CostItem[];
-  consumptionInput: any;
-  tableData: any[];
+  consumptionInput: unknown;
+  tableData: CalculatorExportRow[];
   airConditioningConsumption?: number;
   airConditioningCost?: number;
   commonAreaConsumption?: number;

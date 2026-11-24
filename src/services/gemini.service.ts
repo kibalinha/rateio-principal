@@ -2,6 +2,15 @@
 import { SecuritySanitizerService } from './security-sanitizer.service';
 
 import { MeterOcrResult, OcrReadingContext } from '../models';
+import {
+  GeminiGenerateContentSchema,
+  GroqChatCompletionResponse,
+  GroqChatCompletionSchema,
+  OcrRawResponse,
+  OcrRawResponseSchema,
+  SPREADSHEET_MAPPING_KEYS,
+  SpreadsheetMappingSchema,
+} from '../models/schemas/ai.schema';
 import { formatContextForPrompt } from './ocr-context';
 
 export type { MeterOcrResult };
@@ -64,8 +73,8 @@ export class GeminiService {
     apply('gemini', 'gemini_api_key', geminiKey);
   }
 
-  /** Chamada Groq (formato OpenAI chat/completions). Retorna o JSON bruto da resposta. */
-  private async callGroq(model: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
+  /** Chamada Groq (formato OpenAI chat/completions). Retorna o envelope validado da resposta. */
+  private async callGroq(model: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<GroqChatCompletionResponse> {
     const localKey = this.getSavedGroqKey();
     const response = localKey
       ? await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -83,7 +92,9 @@ export class GeminiService {
     if (!response.ok) {
       throw new Error(`Groq HTTP ${response.status}: ${await response.text()}`);
     }
-    return response.json();
+    const raw: unknown = await response.json();
+    const parsed = GroqChatCompletionSchema.safeParse(raw);
+    return parsed.success ? parsed.data : {};
   }
 
   /** Chamada Gemini generateContent (REST). Retorna o texto concatenado da resposta. */
@@ -106,9 +117,11 @@ export class GeminiService {
     if (!response.ok) {
       throw new Error(`Gemini HTTP ${response.status}: ${await response.text()}`);
     }
-    const data = await response.json();
-    return (data?.candidates?.[0]?.content?.parts || [])
-      .map((p: { text?: string }) => p.text || '')
+    const raw: unknown = await response.json();
+    const parsed = GeminiGenerateContentSchema.safeParse(raw);
+    if (!parsed.success) return '';
+    return (parsed.data.candidates?.[0]?.content?.parts || [])
+      .map(p => p.text || '')
       .join('');
   }
 
@@ -153,13 +166,14 @@ export class GeminiService {
           binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
         }
         cleanBase64 = btoa(binary);
-      } catch (fetchErr: any) {
+      } catch (fetchErr: unknown) {
         console.error('Erro ao baixar foto da nuvem para OCR:', fetchErr);
+        const errMessage = fetchErr instanceof Error ? fetchErr.message : 'Falha de rede';
         return {
           success: false,
           reading: null,
           confidence: 'low',
-          error: `Erro ao baixar imagem da nuvem: ${fetchErr?.message || 'Falha de rede'}`,
+          error: `Erro ao baixar imagem da nuvem: ${errMessage}`,
           provider: 'none',
           modelName: 'None'
         };
@@ -344,14 +358,17 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
       clearTimeout(timeout);
 
       const content = data.choices?.[0]?.message?.content || '{}';
-      const parsed = JSON.parse(content);
+      const rawParsed: unknown = JSON.parse(content);
+      const validated = OcrRawResponseSchema.safeParse(rawParsed);
+      const parsed: OcrRawResponse = validated.success ? validated.data : {};
 
       const num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
+      const detectedDigits = parsed.detectedDigits != null ? String(parsed.detectedDigits) : (num !== null ? String(num) : null);
 
       return {
         success: num !== null,
         reading: num,
-        detectedDigits: parsed.detectedDigits || (num !== null ? String(num) : null),
+        detectedDigits,
         meterType: parsed.meterType || 'indeterminado',
         confidence: parsed.confidence || (num !== null ? 'high' : 'low'),
         explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída com Qwen 3.8 27B.` : 'Leitura não identificada.'),
@@ -360,7 +377,7 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
         fallbackUsed: false
       };
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       clearTimeout(timeout);
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('warn', 'OCR Groq', 'Falha na chamada ao Qwen 3.8 27B:', sanitizedErr);
@@ -458,13 +475,19 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
       const cleanJson = rawText.replace(/```json/gi, '').replace(/```/gi, '').trim();
 
       try {
-        const parsed = JSON.parse(cleanJson);
+        const rawParsed: unknown = JSON.parse(cleanJson);
+        const validated = OcrRawResponseSchema.safeParse(rawParsed);
+        if (!validated.success) {
+          throw new Error('Resposta OCR Gemini fora do schema esperado');
+        }
+        const parsed = validated.data;
         const num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
+        const detectedDigits = parsed.detectedDigits != null ? String(parsed.detectedDigits) : (num !== null ? String(num) : null);
 
         return {
           success: num !== null,
           reading: num,
-          detectedDigits: parsed.detectedDigits || (num !== null ? String(num) : null),
+          detectedDigits,
           meterType: parsed.meterType || 'indeterminado',
           confidence: parsed.confidence || (num !== null ? 'medium' : 'low'),
           explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída com sucesso pelo Gemini.` : 'Leitura não identificada.'),
@@ -502,7 +525,7 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
         };
       }
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('error', 'OCR Gemini', 'Erro na extração de leitura com Gemini:', sanitizedErr);
       return {
@@ -525,11 +548,11 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
    *   identificados pelo modelo no prompt. Dígitos com ponto ou vírgula são
    *   preservados integralmente como número inteiro.
    */
-  public parseOcrNumber(rawVal: any, detectedDigits?: any): number | null {
+  public parseOcrNumber(rawVal: unknown, detectedDigits?: unknown): number | null {
     return parseOcrReadingNumber(rawVal, detectedDigits);
   }
 
-  async analyzeRateio(data: any): Promise<string> {
+  async analyzeRateio(data: unknown): Promise<string> {
     try {
       const prompt = `
         Você é um especialista em gestão de shopping centers e eficiência energética.
@@ -556,7 +579,7 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
    */
   async suggestSpreadsheetMapping(
     headers: string[],
-    sampleRows: Record<string, any>[],
+    sampleRows: Record<string, unknown>[],
     utilityType: 'luz' | 'agua' | 'gas'
   ): Promise<Record<string, string> | null> {
     if (!headers || headers.length === 0) return null;
@@ -590,11 +613,12 @@ Amostra: ${JSON.stringify(trimmedSample)}`;
     const parseSafeJson = (rawText: string): Record<string, string> | null => {
       const match = rawText.match(/\{[\s\S]*\}/);
       if (!match) return null;
-      const parsed = JSON.parse(match[0]);
-      const allowedKeys = ['luc', 'contrato', 'storeName', 'meterNumber', 'prevReading', 'reading', 'constant', 'virtual', 'adjustment', 'fluxoCost', 'note'];
+      const rawParsed: unknown = JSON.parse(match[0]);
+      const validated = SpreadsheetMappingSchema.safeParse(rawParsed);
+      if (!validated.success) return null;
       const clean: Record<string, string> = {};
-      for (const key of allowedKeys) {
-        const val = typeof parsed[key] === 'string' ? parsed[key] : '';
+      for (const key of SPREADSHEET_MAPPING_KEYS) {
+        const val = validated.data[key];
         clean[key] = validHeaders.has(val) ? val : '';
       }
       return clean;
@@ -631,7 +655,7 @@ Amostra: ${JSON.stringify(trimmedSample)}`;
  * - Descarte de frações aplica-se estritamente a dígitos com cor vermelha
  *   filtrados no prompt da IA.
  */
-export function parseOcrReadingNumber(rawVal: any, detectedDigits?: any): number | null {
+export function parseOcrReadingNumber(rawVal: unknown, detectedDigits?: unknown): number | null {
   // 1. Se detectedDigits tem separador de ponto ou vírgula (ex: "456.567" ou "456,567")
   if (detectedDigits !== undefined && detectedDigits !== null) {
     const digitsStr = String(detectedDigits).trim();

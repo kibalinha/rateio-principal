@@ -35,8 +35,16 @@ export type StoreReading = {
   updatedAtMs?: number;
 };
 
+export interface LuzConsumptionInput {
+  bss1?: number;
+  bss2?: number;
+  bss3?: number;
+  bss4?: number;
+}
+
 export interface BillData {
-  costItems: CostItem[] | any[];
+  costItems: CostItem[];
+  // Mantido compatível com leituras legadas que acessam .bss1 sem narrowing em componentes externos
   consumptionInput: any;
   acInput: number;
   readings: Record<string, StoreReading | number>; 
@@ -66,7 +74,7 @@ export interface StorageQuotaInfo {
 }
 
 export interface ExcelImportRowPreview {
-  rawRow: Record<string, any>;
+  rawRow: Record<string, unknown>;
   matchedStore?: Store;
   catalogStore?: Store;
   storeName: string;
