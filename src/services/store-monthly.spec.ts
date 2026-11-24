@@ -379,12 +379,13 @@ describe('StoreService - Monthly Store Isolation & Consultation', () => {
 
     const luzId = service.getStoresForMonth('luz', '2026-12')[0].id;
 
-    // Simula importação em Água 2026-12 com nome/contrato invertidos
+    // Simula importação em Água 2026-12 com nome/contrato invertidos (Água não tinha C&A ainda -> 1 nova em Água!)
     const res = service.processMonthlyStoreImport([
       { luc: '2120', contrato: 'C&A', name: '0000020000561' }
     ], 'agua', '2026-12', false);
 
-    expect(res.maintainedCount).toBe(1);
+    expect(res.newCount).toBe(1);
+    expect(res.maintainedCount).toBe(0);
     expect(res.replacements).toHaveLength(0);
     const caAgua = service.getStoresForMonth('agua', '2026-12', false)[0];
     expect(caAgua.id).toBe(luzId);

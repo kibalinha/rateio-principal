@@ -129,18 +129,34 @@ export function computeHistoricalStats(params: {
   prevMonth: string;
   activeStores: Store[];
   allStores: Store[];
+  monthlyStoreLists?: Record<string, string[]>;
 }): Map<string, HistoricalStoreStats> {
-  const { allData, type, currentMonth, prevMonth, activeStores, allStores } = params;
+  const { allData, type, currentMonth, prevMonth, activeStores, allStores, monthlyStoreLists = {} } = params;
 
-  const prevBill = allData[`${type}_${prevMonth}`];
+  const prefix = `${type}_`;
+  const hasAnyMonthlyListsForType = Object.keys(monthlyStoreLists).some(k => k.startsWith(prefix));
+  const isMonthValidForType = (m: string): boolean => {
+    const k = `${prefix}${m}`;
+    if (k in monthlyStoreLists) {
+      return Array.isArray(monthlyStoreLists[k]) && monthlyStoreLists[k].length > 0;
+    }
+    return !hasAnyMonthlyListsForType;
+  };
+
+  const prevBill = isMonthValidForType(prevMonth) ? allData[`${type}_${prevMonth}`] : undefined;
   const map = new Map<string, { total: number; count: number }>();
 
   Object.entries(allData).forEach(([key, bill]) => {
     const parts = key.split('_');
     if (parts.length === 2) {
       const [bType, bMonth] = parts;
-      if (bType === type && bMonth && bMonth !== currentMonth && bill.readings) {
+      if (bType === type && bMonth && bMonth !== currentMonth && isMonthValidForType(bMonth) && bill.readings) {
+        const allowedIds = hasAnyMonthlyListsForType
+          ? new Set(monthlyStoreLists[`${prefix}${bMonth}`] || [])
+          : null;
+
         Object.entries(bill.readings).forEach(([storeId, r]) => {
+          if (allowedIds !== null && !allowedIds.has(storeId)) return;
           const cons = extractReadingConsumption(r);
           if (cons > 0) {
             if (typeof r === 'object' && r !== null) {
@@ -166,11 +182,15 @@ export function computeHistoricalStats(params: {
   });
 
   const result = new Map<string, HistoricalStoreStats>();
+  const prevAllowedIds = hasAnyMonthlyListsForType && isMonthValidForType(prevMonth)
+    ? new Set(monthlyStoreLists[`${prefix}${prevMonth}`] || [])
+    : null;
+
   activeStores.forEach(store => {
     const hist = map.get(store.id);
     let isPrevZero = false;
 
-    const r = prevBill && prevBill.readings
+    const r = prevBill && prevBill.readings && (prevAllowedIds === null || prevAllowedIds.has(store.id))
       ? findStoreReadingInBill(prevBill.readings, store, allStores, false)
       : undefined;
 
@@ -199,21 +219,31 @@ export function computeZeroConsumptionLearning(params: {
   prevMonth: string;
   activeStores: Store[];
   allStores: Store[];
+  monthlyStoreLists?: Record<string, string[]>;
 }): Map<string, ZeroConsumptionLearning> {
-  const { allData, type, currentMonth, prevMonth, activeStores, allStores } = params;
+  const { allData, type, currentMonth, prevMonth, activeStores, allStores, monthlyStoreLists = {} } = params;
 
   const pastMonths: string[] = [];
   const prefix = `${type}_`;
+  const hasAnyMonthlyListsForType = Object.keys(monthlyStoreLists).some(k => k.startsWith(prefix));
+  const isMonthValidForType = (m: string): boolean => {
+    const k = `${prefix}${m}`;
+    if (k in monthlyStoreLists) {
+      return Array.isArray(monthlyStoreLists[k]) && monthlyStoreLists[k].length > 0;
+    }
+    return !hasAnyMonthlyListsForType;
+  };
+
   for (const key of Object.keys(allData)) {
     if (key.startsWith(prefix)) {
       const m = key.substring(prefix.length);
-      if (m && /^\d{4}-\d{2}$/.test(m) && m < currentMonth) {
+      if (m && /^\d{4}-\d{2}$/.test(m) && m < currentMonth && isMonthValidForType(m)) {
         pastMonths.push(m);
       }
     }
   }
 
-  if (!pastMonths.includes(prevMonth)) {
+  if (isMonthValidForType(prevMonth) && !pastMonths.includes(prevMonth)) {
     pastMonths.push(prevMonth);
   }
   pastMonths.sort().reverse();
@@ -228,10 +258,17 @@ export function computeZeroConsumptionLearning(params: {
     const pastZeroMonthsList: string[] = [];
 
     for (const m of pastMonths) {
+      const allowedIds = hasAnyMonthlyListsForType
+        ? new Set(monthlyStoreLists[`${prefix}${m}`] || [])
+        : null;
+      if (allowedIds !== null && !allowedIds.has(store.id)) continue;
+
       const bill = allData[`${prefix}${m}`];
       if (!bill || !bill.readings) continue;
 
-      const r = findStoreReadingInBill(bill.readings, store, allStores, true);
+      const r = allowedIds !== null
+        ? bill.readings[store.id]
+        : findStoreReadingInBill(bill.readings, store, allStores, true);
 
       if (r !== undefined) {
         const cons = extractReadingConsumption(r);

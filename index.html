@@ -36,9 +36,6 @@
     // Runtime process.env shim for client-side API calls
     window.process = window.process || { env: {} };
     window.process.env = window.process.env || {};
-    window.process.env.API_KEY = window.process.env.API_KEY || '';
-    window.process.env.GEMINI_API_KEY = window.process.env.GEMINI_API_KEY || '';
-    window.process.env.GROQ_API_KEY = window.process.env.GROQ_API_KEY || '';
     window.process.env.SUPABASE_URL = window.process.env.SUPABASE_URL || 'https://epazfolcfbmedjxlchqb.supabase.co';
     window.process.env.SUPABASE_PUBLISHABLE_KEY = window.process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_c--UjXXWohgzQqj_Ky496g_G7h62ned';
     window.process.env.NEXT_PUBLIC_SUPABASE_URL = window.process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://epazfolcfbmedjxlchqb.supabase.co';

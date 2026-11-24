@@ -1,7 +1,7 @@
 import { Component, inject, signal, computed, effect, untracked, OnDestroy, HostListener } from '@angular/core';
 import { CommonModule, DecimalPipe, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { StoreService, normalizeLuc, generateUUID } from '../services/store.service';
+import { StoreService, normalizeLuc, generateUUID, isStoreHiddenFromTech } from '../services/store.service';
 import { HistoryService } from '../services/history.service';
 import { AuthService } from '../services/auth.service';
 import { ReportExportService } from '../services/report-export.service';
@@ -1711,16 +1711,29 @@ export class BillCalculatorComponent implements OnDestroy {
     const type = this.utilityType();
     const month = this.selectedMonth();
 
-    // 1. Tentar obter lojas do mês anterior para esta utilidade
-    const prevMonth = this.getPreviousMonth(month);
-    if (prevMonth) {
-      const prevStores = this.storeService.getStoresForMonth(type, prevMonth, false);
-      if (prevStores && prevStores.length > 0) {
-        return prevStores;
+    // 1. Tentar obter lojas da lista mensal mais recente anterior a este mês para ESTA utilidade
+    const lists = this.storeService.monthlyStoreLists();
+    const prefix = `${type}_`;
+    const priorEntries = Object.entries(lists)
+      .filter(([k, ids]) => k.startsWith(prefix) && Array.isArray(ids) && ids.length > 0)
+      .map(([k]) => k.substring(prefix.length))
+      .filter(m => /^\d{4}-\d{2}$/.test(m) && m < month)
+      .sort()
+      .reverse();
+
+    if (priorEntries.length > 0) {
+      const priorStores = this.storeService.getStoresForMonth(type, priorEntries[0], false);
+      if (priorStores && priorStores.length > 0) {
+        return priorStores;
       }
     }
 
-    // 2. Se o mês anterior também não tiver, pegar todas as lojas cadastradas que usam esse insumo e estão ativas
+    // Se a utilidade já opera por listas mensais e não há lista anterior, retorna vazio para auto-cadastro independente
+    if (Object.keys(lists).some(k => k.startsWith(prefix))) {
+      return [];
+    }
+
+    // 2. Fallback legado caso nenhuma lista mensal exista ainda para este insumo
     const allActive = this.storeService.stores().filter(s => {
       const usesUtil = type === 'luz' ? s.usesLuz : (type === 'agua' ? s.usesAgua : s.usesGas);
       return usesUtil && s.active !== false;
@@ -1729,7 +1742,6 @@ export class BillCalculatorComponent implements OnDestroy {
       return allActive;
     }
 
-    // 3. Fallback geral de todas as lojas cadastradas com este insumo
     return this.storeService.stores().filter(s => {
       return type === 'luz' ? s.usesLuz : (type === 'agua' ? s.usesAgua : s.usesGas);
     });
@@ -2194,8 +2206,20 @@ export class BillCalculatorComponent implements OnDestroy {
     this.meterPhotos.set({});
     this.prevMonthPhotos.set({});
 
-    // 1. Load Current Month Data
-    const existingData = this.historyService.getBill(type, month);
+    // 1. Load Current Month Data (ignorando resíduos órfãos de meses sem lista mensal cadastrada)
+    const rawExistingData = this.historyService.getBill(type, month);
+    const lists = this.storeService.monthlyStoreLists();
+    const hasAnyListsForType = Object.keys(lists).some(k => k.startsWith(`${type}_`));
+    let existingData = rawExistingData;
+    if (rawExistingData && hasAnyListsForType && !this.storeService.hasMonthlyList(type, month)) {
+      const readingKeys = Object.keys(rawExistingData.readings || {});
+      const currentStoreIds = new Set(this.storeService.stores().map(s => s.id));
+      const isPureOrphanedBill = readingKeys.length > 0 && readingKeys.every(id => !currentStoreIds.has(id));
+      const isExplicitlyCleared = `${type}_${month}` in lists && (!lists[`${type}_${month}`] || lists[`${type}_${month}`].length === 0);
+      if (isPureOrphanedBill || isExplicitlyCleared) {
+        existingData = null;
+      }
+    }
 
     if (existingData) {
       this.isLocked.set(!!existingData.isLocked);
@@ -2432,7 +2456,8 @@ export class BillCalculatorComponent implements OnDestroy {
       currentMonth,
       prevMonth: this.getPreviousMonth(currentMonth),
       activeStores: this.activeStores(),
-      allStores: this.storeService.stores()
+      allStores: this.storeService.stores(),
+      monthlyStoreLists: this.storeService.monthlyStoreLists()
     });
   });
 
@@ -2447,7 +2472,8 @@ export class BillCalculatorComponent implements OnDestroy {
       currentMonth,
       prevMonth: this.getPreviousMonth(currentMonth),
       activeStores: this.activeStores(),
-      allStores: this.storeService.stores()
+      allStores: this.storeService.stores(),
+      monthlyStoreLists: this.storeService.monthlyStoreLists()
     });
   });
 
@@ -2964,14 +2990,16 @@ export class BillCalculatorComponent implements OnDestroy {
 
   toggleHideFromTech(storeId: string) {
     if (!this.authService.canConfigureBill()) return;
+    const type = this.utilityType();
+    const typeLabel = type === 'luz' ? 'Energia' : (type === 'agua' ? 'Água' : 'Gás');
     const store = this.storeService.stores().find(s => s.id === storeId);
-    const willHide = !store?.hiddenFromTech;
-    this.storeService.toggleHiddenFromTech(storeId);
+    const willHide = !isStoreHiddenFromTech(store, type);
+    this.storeService.toggleHiddenFromTech(storeId, type);
     if (store) {
       this.indexedDb.showToast(
         willHide
-          ? `🙈 ${store.luc} - ${store.name} ocultada para o Técnico (mantida no SAP/ADM)`
-          : `👁️ ${store.luc} - ${store.name} visível novamente para o Técnico`
+          ? `🙈 ${store.luc} - ${store.name} marcada como Só ADM em ${typeLabel} (demais utilidades intactas)`
+          : `👁️ ${store.luc} - ${store.name} visível novamente para o Técnico em ${typeLabel}`
       );
     }
   }

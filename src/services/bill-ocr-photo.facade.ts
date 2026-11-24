@@ -138,20 +138,11 @@ export class BillOcrPhotoFacade {
     return this.host.getUtilityType() === type && this.host.getSelectedMonth() === month;
   }
 
-  /** Sincronização inteligente de chaves de IA (Desktop <-> Celular). */
-  initAiKeysSync(): void {
-    const localGroq = this.geminiService.getSavedGroqKey();
-    const localGemini = this.geminiService.getSavedGeminiKey();
-    if (localGroq || localGemini) {
-      this.supabaseService.syncSystemAiKeys(localGroq, localGemini).catch(() => {});
-    } else {
-      this.supabaseService.fetchSystemAiKeys().then(cloudKeys => {
-        if (cloudKeys) {
-          this.geminiService.setCloudApiKeys(cloudKeys.groqKey, cloudKeys.geminiKey);
-        }
-      }).catch(() => {});
-    }
-  }
+  /**
+   * Antes sincronizava chaves de IA via Supabase (legíveis por qualquer cliente).
+   * Agora as chaves ficam no servidor (/api/ai); nada é enviado ou baixado.
+   */
+  initAiKeysSync(): void { }
 
   /** Inscreve-se em eventos Realtime do Supabase para fotos (inserção, edição e exclusão). */
   subscribeToRealtimePhotos(): void {
@@ -580,32 +571,12 @@ export class BillOcrPhotoFacade {
   // --- AI API KEY CONFIGURATION ---
 
   private async ensureApiKeysFromCloud(): Promise<void> {
-    if (this.geminiService.hasConfiguredApiKey()) return;
-    try {
-      const cloudKeys = await this.supabaseService.fetchSystemAiKeys();
-      if (cloudKeys) {
-        this.geminiService.setCloudApiKeys(cloudKeys.groqKey, cloudKeys.geminiKey);
-      }
-    } catch {
-      // Ignora indisponibilidade temporária
-    }
+    // Chaves agora residem no servidor (/api/ai).
   }
 
   async openAiKeyModal(): Promise<void> {
-    let groq = this.geminiService.getSavedGroqKey();
-    let gemini = this.geminiService.getSavedGeminiKey();
-    if (!groq && !gemini) {
-      try {
-        const cloud = await this.supabaseService.fetchSystemAiKeys();
-        if (cloud) {
-          groq = cloud.groqKey || '';
-          gemini = cloud.geminiKey || '';
-          this.geminiService.setCloudApiKeys(groq, gemini);
-        }
-      } catch {
-        // Ignora indisponibilidade temporária
-      }
-    }
+    const groq = this.geminiService.getSavedGroqKey();
+    const gemini = this.geminiService.getSavedGeminiKey();
     this.groqInputKey.set(groq);
     this.geminiInputKey.set(gemini);
     this.showAiKeyModal.set(true);

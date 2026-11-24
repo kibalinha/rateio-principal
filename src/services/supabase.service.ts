@@ -874,16 +874,32 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   }
 
   /**
-   * Sincroniza os IDs/LUCs de lojas ocultas para o Técnico em Campo (TEC) no Supabase.
+   * Sincroniza a configuração independente por utilidade (Luz, Água, Gás) de lojas ocultas para o Técnico em Campo (TEC) no Supabase.
    */
-  async syncHiddenFromTech(hiddenIds: string[], hiddenLucs: string[] = []): Promise<boolean> {
+  async syncHiddenFromTech(
+    payloadOrHiddenIds:
+      | {
+          version: 2;
+          byUtility: {
+            luz: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
+            agua: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
+            gas: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
+          };
+        }
+      | string[],
+    legacyHiddenLucs: string[] = []
+  ): Promise<boolean> {
     try {
       const client = this.getClient();
+      const dataPayload = Array.isArray(payloadOrHiddenIds)
+        ? { hiddenIds: payloadOrHiddenIds, hiddenLucs: legacyHiddenLucs }
+        : payloadOrHiddenIds;
+
       const { error } = await client.from('bills').upsert({
         id: '__hidden_from_tech_v1__',
         type: 'config',
         month: 'global',
-        data: { hiddenIds, hiddenLucs },
+        data: dataPayload,
         updated_at: new Date().toISOString()
       }, { onConflict: 'id' });
       return !error;
@@ -893,9 +909,19 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   }
 
   /**
-   * Busca os IDs/LUCs de lojas ocultas para o Técnico em Campo (TEC) no Supabase.
+   * Busca a configuração por utilidade (Luz, Água, Gás) de lojas ocultas para o Técnico em Campo (TEC) no Supabase,
+   * preservando retrocompatibilidade transparente com o formato v1 legado.
    */
-  async fetchHiddenFromTech(): Promise<{ hiddenIds: string[]; hiddenLucs: string[] } | null> {
+  async fetchHiddenFromTech(): Promise<{
+    version?: number;
+    byUtility?: {
+      luz: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
+      agua: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
+      gas: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
+    };
+    hiddenIds: string[];
+    hiddenLucs: string[];
+  } | null> {
     try {
       const client = this.getClient();
       const { data, error } = await client
@@ -905,9 +931,28 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         .maybeSingle();
 
       if (!error && data && data.data) {
+        const raw = data.data;
+        if (raw.byUtility && typeof raw.byUtility === 'object') {
+          const norm = (u: any) => ({
+            hiddenIds: Array.isArray(u?.hiddenIds) ? u.hiddenIds.map(String) : [],
+            hiddenLucs: Array.isArray(u?.hiddenLucs) ? u.hiddenLucs.map(String) : [],
+            hiddenContratos: Array.isArray(u?.hiddenContratos) ? u.hiddenContratos.map(String) : []
+          });
+          return {
+            version: 2,
+            byUtility: {
+              luz: norm(raw.byUtility.luz),
+              agua: norm(raw.byUtility.agua),
+              gas: norm(raw.byUtility.gas)
+            },
+            hiddenIds: [],
+            hiddenLucs: []
+          };
+        }
+
         return {
-          hiddenIds: Array.isArray(data.data.hiddenIds) ? data.data.hiddenIds : [],
-          hiddenLucs: Array.isArray(data.data.hiddenLucs) ? data.data.hiddenLucs : [],
+          hiddenIds: Array.isArray(raw.hiddenIds) ? raw.hiddenIds : [],
+          hiddenLucs: Array.isArray(raw.hiddenLucs) ? raw.hiddenLucs : [],
         };
       }
       return null;

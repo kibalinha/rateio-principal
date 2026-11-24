@@ -5,28 +5,12 @@ const indexPath = 'index.html';
 if (fs.existsSync(indexPath)) {
   let html = fs.readFileSync(indexPath, 'utf8');
 
-  const groqKey = process.env.GROQ_API_KEY || '';
-  const geminiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
   const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || '';
 
   if (supabaseKey && supabaseKey.toLowerCase().includes('service_role')) {
     console.error('ERRO FATAL DE SEGURANÇA: Tentativa de injetar chave "service_role" no frontend! Abortando build.');
     process.exit(1);
-  }
-
-  if (groqKey) {
-    html = html.replace(
-      /window\.process\.env\.GROQ_API_KEY\s*=\s*window\.process\.env\.GROQ_API_KEY\s*\|\|\s*'[^']*';/,
-      `window.process.env.GROQ_API_KEY = window.process.env.GROQ_API_KEY || '${groqKey}';`
-    );
-  }
-
-  if (geminiKey) {
-    html = html.replace(
-      /window\.process\.env\.GEMINI_API_KEY\s*=\s*window\.process\.env\.GEMINI_API_KEY\s*\|\|\s*'[^']*';/,
-      `window.process.env.GEMINI_API_KEY = window.process.env.GEMINI_API_KEY || '${geminiKey}';`
-    );
   }
 
   if (supabaseUrl) {

@@ -1,5 +1,4 @@
-import { Injectable, inject } from '@angular/core';
-import { GoogleGenAI } from '@google/genai';
+﻿import { Injectable, inject } from '@angular/core';
 import { SecuritySanitizerService } from './security-sanitizer.service';
 
 import { MeterOcrResult, OcrReadingContext } from '../models';
@@ -7,140 +6,110 @@ import { formatContextForPrompt } from './ocr-context';
 
 export type { MeterOcrResult };
 
+const AI_PROXY_URL = '/api/ai';
+
+/**
+ * Chaves de IA NUNCA são embutidas no bundle. Por padrão todas as chamadas passam
+ * pelo proxy server-side (/api/ai). Opcionalmente o operador pode informar a própria
+ * chave (BYOK), que fica apenas no localStorage deste dispositivo.
+ */
 @Injectable({
   providedIn: 'root'
 })
 export class GeminiService {
-  private ai: GoogleGenAI | null = null;
   private sanitizer = inject(SecuritySanitizerService);
-  private cloudGroqKey = '';
-  private cloudGeminiKey = '';
 
   constructor() { }
 
-  private getGeminiApiKey(): string {
-    if (typeof process !== 'undefined' && process.env) {
-      if (process.env['API_KEY'] && process.env['API_KEY'] !== 'PLACEHOLDER_API_KEY') {
-        return process.env['API_KEY'];
-      }
-      if (process.env['GEMINI_API_KEY'] && process.env['GEMINI_API_KEY'] !== 'PLACEHOLDER_API_KEY') {
-        return process.env['GEMINI_API_KEY'];
-      }
-    }
-    if (typeof window !== 'undefined') {
-      const w = window as any;
-      if (w.process?.env?.API_KEY && w.process.env.API_KEY !== 'PLACEHOLDER_API_KEY') {
-        return w.process.env.API_KEY;
-      }
-      if (w.process?.env?.GEMINI_API_KEY && w.process.env.GEMINI_API_KEY !== 'PLACEHOLDER_API_KEY') {
-        return w.process.env.GEMINI_API_KEY;
-      }
-      if (w.__GEMINI_API_KEY__) {
-        return w.__GEMINI_API_KEY__;
-      }
-      const local = localStorage.getItem('gemini_api_key');
-      if (local) return local;
-    }
-    return this.cloudGeminiKey || '';
+  private getLocalKey(name: 'gemini_api_key' | 'groq_api_key'): string {
+    if (typeof localStorage === 'undefined') return '';
+    return localStorage.getItem(name) || '';
   }
 
-  private getGroqApiKey(): string {
-    if (typeof process !== 'undefined' && process.env) {
-      if (process.env['GROQ_API_KEY'] && process.env['GROQ_API_KEY'] !== 'PLACEHOLDER_API_KEY') {
-        return process.env['GROQ_API_KEY'];
-      }
-    }
-    if (typeof window !== 'undefined') {
-      const w = window as any;
-      if (w.process?.env?.GROQ_API_KEY && w.process.env.GROQ_API_KEY !== 'PLACEHOLDER_API_KEY') {
-        return w.process.env.GROQ_API_KEY;
-      }
-      if (w.__GROQ_API_KEY__) {
-        return w.__GROQ_API_KEY__;
-      }
-      const local = localStorage.getItem('groq_api_key');
-      if (local) return local;
-    }
-    return this.cloudGroqKey || '';
-  }
+  /** Mantido por compatibilidade: chaves vindas da nuvem não são mais aceitas no cliente. */
+  setCloudApiKeys(_groqKey?: string, _geminiKey?: string) { }
 
-  setCloudApiKeys(groqKey?: string, geminiKey?: string) {
-    if (groqKey) this.cloudGroqKey = groqKey.trim();
-    if (geminiKey) {
-      this.cloudGeminiKey = geminiKey.trim();
-      this.ai = null; // Reseta cliente
-    }
-  }
-
+  /** O proxy do servidor está sempre disponível. */
   hasConfiguredApiKey(): boolean {
-    return !!(this.getGroqApiKey() || this.getGeminiApiKey());
+    return true;
   }
 
   getSavedGroqKey(): string {
-    return this.getGroqApiKey();
+    return this.getLocalKey('groq_api_key');
   }
 
   getSavedGeminiKey(): string {
-    return this.getGeminiApiKey();
+    return this.getLocalKey('gemini_api_key');
   }
 
   getMaskedGroqKey(): string {
-    return this.sanitizer.maskKey(this.getGroqApiKey());
+    return this.sanitizer.maskKey(this.getSavedGroqKey());
   }
 
   getMaskedGeminiKey(): string {
-    return this.sanitizer.maskKey(this.getGeminiApiKey());
+    return this.sanitizer.maskKey(this.getSavedGeminiKey());
   }
 
   saveApiKeys(groqKey?: string, geminiKey?: string) {
-    if (typeof localStorage !== 'undefined') {
-      if (groqKey !== undefined) {
-        const trimmedGroq = groqKey.trim();
-        if (trimmedGroq) {
-          const valid = this.sanitizer.validateKey('groq', trimmedGroq);
-          if (!valid.valid) {
-            throw new Error(valid.error || 'Chave Groq inválida');
-          }
-          localStorage.setItem('groq_api_key', valid.sanitizedKey);
-        } else {
-          localStorage.removeItem('groq_api_key');
-        }
-      }
-      if (geminiKey !== undefined) {
-        const trimmedGemini = geminiKey.trim();
-        if (trimmedGemini) {
-          const valid = this.sanitizer.validateKey('gemini', trimmedGemini);
-          if (!valid.valid) {
-            throw new Error(valid.error || 'Chave Gemini inválida');
-          }
-          localStorage.setItem('gemini_api_key', valid.sanitizedKey);
-        } else {
-          localStorage.removeItem('gemini_api_key');
-        }
-        this.ai = null; // Reseta instância anterior para aplicar a nova chave
-      }
-    }
+    if (typeof localStorage === 'undefined') return;
+    const apply = (provider: 'groq' | 'gemini', storageKey: string, raw?: string) => {
+      if (raw === undefined) return;
+      const trimmed = raw.trim();
+      if (!trimmed) { localStorage.removeItem(storageKey); return; }
+      const valid = this.sanitizer.validateKey(provider, trimmed);
+      if (!valid.valid) throw new Error(valid.error || `Chave ${provider} inválida`);
+      localStorage.setItem(storageKey, valid.sanitizedKey);
+    };
+    apply('groq', 'groq_api_key', groqKey);
+    apply('gemini', 'gemini_api_key', geminiKey);
   }
 
-  private initGeminiClient(): GoogleGenAI | null {
-    if (!this.ai) {
-      const apiKey = this.getGeminiApiKey();
-      if (!apiKey) return null;
-      try {
-        this.ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build'
-            }
-          }
+  /** Chamada Groq (formato OpenAI chat/completions). Retorna o JSON bruto da resposta. */
+  private async callGroq(model: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
+    const localKey = this.getSavedGroqKey();
+    const response = localKey
+      ? await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${localKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload, model }),
+          signal
+        })
+      : await fetch(AI_PROXY_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: 'groq', model, payload }),
+          signal
         });
-      } catch (err) {
-        console.warn('Não foi possível inicializar o cliente Gemini:', err);
-        return null;
-      }
+    if (!response.ok) {
+      throw new Error(`Groq HTTP ${response.status}: ${await response.text()}`);
     }
-    return this.ai;
+    return response.json();
+  }
+
+  /** Chamada Gemini generateContent (REST). Retorna o texto concatenado da resposta. */
+  private async callGemini(model: string, parts: Array<Record<string, unknown>>, generationConfig?: Record<string, unknown>): Promise<string> {
+    const payload: Record<string, unknown> = { contents: [{ role: 'user', parts }] };
+    if (generationConfig) payload['generationConfig'] = generationConfig;
+
+    const localKey = this.getSavedGeminiKey();
+    const response = localKey
+      ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          headers: { 'x-goog-api-key': localKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        })
+      : await fetch(AI_PROXY_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: 'gemini', model, payload })
+        });
+    if (!response.ok) {
+      throw new Error(`Gemini HTTP ${response.status}: ${await response.text()}`);
+    }
+    const data = await response.json();
+    return (data?.candidates?.[0]?.content?.parts || [])
+      .map((p: { text?: string }) => p.text || '')
+      .join('');
   }
 
   /**
@@ -297,11 +266,6 @@ export class GeminiService {
    * Extração de medidor com Qwen 3.8 27B via Groq API
    */
   async extractWithQwen(cleanBase64: string, mimeType: string, utilityType: string, context?: OcrReadingContext | null): Promise<MeterOcrResult> {
-    const groqKey = this.getGroqApiKey();
-    if (!groqKey) {
-      throw new Error('Chave de API do Groq não configurada.');
-    }
-
     const utilDesc = utilityType === 'luz'
       ? 'energia elétrica (kWh)'
       : utilityType === 'agua'
@@ -362,14 +326,7 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
     const timeout = setTimeout(() => controller.abort(), 22000); // 22s timeout resiliente para redes móveis 3G/4G/5G
 
     try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${groqKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: 'qwen/qwen3.8-27b',
+      const data = await this.callGroq('qwen/qwen3.8-27b', {
           messages: [
             {
               role: 'user',
@@ -382,18 +339,10 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
           response_format: { type: 'json_object' },
           temperature: 0.1,
           max_tokens: 300
-        }),
-        signal: controller.signal
-      });
+        }, controller.signal);
 
       clearTimeout(timeout);
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Groq HTTP ${response.status}: ${errorText}`);
-      }
-
-      const data = await response.json();
       const content = data.choices?.[0]?.message?.content || '{}';
       const parsed = JSON.parse(content);
 
@@ -438,19 +387,6 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
     context?: OcrReadingContext | null
   ): Promise<MeterOcrResult> {
     try {
-      const client = this.initGeminiClient();
-      if (!client) {
-        return {
-          success: false,
-          reading: null,
-          confidence: 'low',
-          error: 'Chave de API do Gemini não configurada.',
-          provider: 'gemini',
-          modelName: 'Gemini 2.5 Flash',
-          fallbackUsed: isFallback
-        };
-      }
-
       const utilDesc = utilityType === 'luz'
         ? 'energia elétrica (kWh)'
         : utilityType === 'agua'
@@ -516,15 +452,9 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
         text: prompt,
       };
 
-      const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: { parts: [imagePart, textPart] },
-        config: {
-          responseMimeType: 'application/json',
-        }
+      const rawText = await this.callGemini('gemini-3.8-flash', [imagePart, textPart], {
+        responseMimeType: 'application/json',
       });
-
-      const rawText = response.text || '';
       const cleanJson = rawText.replace(/```json/gi, '').replace(/```/gi, '').trim();
 
       try {
@@ -601,10 +531,6 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
 
   async analyzeRateio(data: any): Promise<string> {
     try {
-      const client = this.initGeminiClient();
-      if (!client) {
-        return 'Chave de API do Gemini não configurada.';
-      }
       const prompt = `
         Você é um especialista em gestão de shopping centers e eficiência energética.
         Analise os dados de rateio abaixo (custos de Água, Luz ou Gás distribuídos entre lojas).
@@ -615,12 +541,8 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
         ${JSON.stringify(data, null, 2)}
       `;
 
-      const response = await client.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: prompt,
-      });
-
-      return response.text || 'Não foi possível gerar a análise.';
+      const text = await this.callGemini('gemini-3.8-flash', [{ text: prompt }]);
+      return text || 'Não foi possível gerar a análise.';
     } catch (error) {
       console.error('Erro ao chamar Gemini:', error);
       return 'Erro ao conectar com a IA. Verifique sua chave de API ou tente novamente.';
@@ -678,44 +600,24 @@ Amostra: ${JSON.stringify(trimmedSample)}`;
       return clean;
     };
 
-    const geminiClient = this.initGeminiClient();
-    if (geminiClient) {
-      try {
-        const response = await geminiClient.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt
-        });
-        const mapped = parseSafeJson(response.text || '');
-        if (mapped) return mapped;
-      } catch (err) {
-        console.warn('Gemini mapping fallback falhou, tentando Groq se disponível:', err);
-      }
+    try {
+      const text = await this.callGemini('gemini-2.5-flash', [{ text: prompt }]);
+      const mapped = parseSafeJson(text);
+      if (mapped) return mapped;
+    } catch (err) {
+      console.warn('Gemini mapping fallback falhou, tentando Groq:', err);
     }
 
-    const groqKey = this.getGroqApiKey();
-    if (groqKey) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${groqKey}`
-          },
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            temperature: 0,
-            messages: [{ role: 'user', content: prompt }]
-          })
-        });
-        if (res.ok) {
-          const payload = await res.json();
-          const content = payload?.choices?.[0]?.message?.content || '';
-          const mapped = parseSafeJson(content);
-          if (mapped) return mapped;
-        }
-      } catch (err) {
-        console.warn('Groq mapping falhou:', err);
-      }
+    try {
+      const payload = await this.callGroq('llama-3.3-70b-versatile', {
+        temperature: 0,
+        messages: [{ role: 'user', content: prompt }]
+      });
+      const content = payload?.choices?.[0]?.message?.content || '';
+      const mapped = parseSafeJson(content);
+      if (mapped) return mapped;
+    } catch (err) {
+      console.warn('Groq mapping falhou:', err);
     }
 
     return null;

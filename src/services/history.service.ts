@@ -193,7 +193,8 @@ export class HistoryService {
         const merged: Record<string, BillData> = {};
         for (const [k, v] of Object.entries(remoteBills)) {
           if (!k.startsWith('__')) {
-            merged[k] = v;
+            const { _pendingSync, ...cleanRemote } = (v || {}) as any;
+            merged[k] = cleanRemote as BillData;
           }
         }
         for (const [k, v] of Object.entries(local)) {
@@ -201,11 +202,12 @@ export class HistoryService {
           const remoteItem = merged[k];
           if (remoteItem) {
             const { merged: mergedBill, shouldSyncRemote } = mergeBillData(v, remoteItem);
-            merged[k] = mergedBill;
+            const { _pendingSync, ...cleanMerged } = mergedBill as any;
+            merged[k] = cleanMerged as BillData;
             if (shouldSyncRemote) {
               const [uType, uMonth] = k.split('_');
               if (uType && uMonth) {
-                this.supabase.syncBill(uType, uMonth, mergedBill).catch(() => {});
+                this.supabase.syncBill(uType, uMonth, cleanMerged as BillData).catch(() => {});
               }
             }
           } else if ((v as any)?._pendingSync === true) {
@@ -213,7 +215,17 @@ export class HistoryService {
             merged[k] = v;
             const [uType, uMonth] = k.split('_');
             if (uType && uMonth) {
-              this.supabase.syncBill(uType, uMonth, v).catch(() => {});
+              const { _pendingSync, ...cleanLocal } = v as any;
+              this.supabase.syncBill(uType, uMonth, cleanLocal as BillData).then(ok => {
+                if (ok) {
+                  this.billsSignal.update(curr => {
+                    const cur = curr[k];
+                    if (!cur) return curr;
+                    const { _pendingSync: _drop, ...rest } = cur as any;
+                    return { ...curr, [k]: rest as BillData };
+                  });
+                }
+              }).catch(() => {});
             }
           } else {
             // Não existe mais no Supabase e não está pendente offline -> foi apagado na nuvem
@@ -325,8 +337,9 @@ export class HistoryService {
       console.error('Error saving bill to IndexedDB:', err);
     });
 
-    // Sincroniza em nuvem no Supabase
-    this.supabase.syncBill(type, month, updated).then(success => {
+    // Sincroniza em nuvem no Supabase (sem gravar _pendingSync: true no JSON remoto)
+    const { _pendingSync: _omitPending, ...cloudPayload } = updated as any;
+    this.supabase.syncBill(type, month, cloudPayload as BillData).then(success => {
       if (success) {
         (updated as any)._pendingSync = false;
         const current = this.billsSignal()[key];
@@ -460,10 +473,11 @@ export class HistoryService {
     }
 
     // Calcula o mês imediatamente anterior cronológico caso ele ainda não esteja na lista
+    let immediatePrev = '';
     const [year, monthNum] = currentMonth.split('-').map(Number);
     if (!isNaN(year) && !isNaN(monthNum)) {
       const prevDate = new Date(year, monthNum - 2, 1);
-      const immediatePrev = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+      immediatePrev = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
       if (!pastMonths.includes(immediatePrev)) {
         pastMonths.push(immediatePrev);
       }
@@ -475,6 +489,11 @@ export class HistoryService {
     const monthlyLists = typeof (this.storeService as any)?.monthlyStoreLists === 'function'
       ? (this.storeService as any).monthlyStoreLists()
       : {};
+    const hasAnyMonthlyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(prefix));
+    const hasAnyRegisteredPriorMonth = hasAnyMonthlyListsForType && pastMonths.some(pm => {
+      const k = `${prefix}${pm}`;
+      return Array.isArray(monthlyLists[k]) && monthlyLists[k].length > 0;
+    });
 
     // 2. Itera pelos meses passados mais recentes primeiro
     for (const m of pastMonths) {
@@ -482,6 +501,24 @@ export class HistoryService {
       if (listKey in monthlyLists && (!monthlyLists[listKey] || monthlyLists[listKey].length === 0)) {
         continue;
       }
+
+      const isRegisteredMonth =
+        !hasAnyMonthlyListsForType ||
+        Boolean(Array.isArray(monthlyLists[listKey]) && monthlyLists[listKey].length > 0);
+
+      // Se a utilidade opera com listas mensais e este mês NÃO possui lista cadastrada:
+      // ignora completamente meses antigos órfãos (ex.: Julho/Agosto quando Gás só tem Outubro/Novembro).
+      // Apenas o mês imediatamente anterior ao primeiro mês cadastrado pode fornecer ponteiro-base (consumo 0, custo 0).
+      const isBaselinePointerOnlyMonth = !isRegisteredMonth && m === immediatePrev && !hasAnyRegisteredPriorMonth;
+      if (!isRegisteredMonth && !isBaselinePointerOnlyMonth) {
+        continue;
+      }
+
+      const allowedIdsInMonth =
+        hasAnyMonthlyListsForType && isRegisteredMonth
+          ? new Set<string>(monthlyLists[listKey] || [])
+          : null;
+
       const bill = allData[listKey];
       if (!bill || !bill.readings) continue;
 
@@ -516,9 +553,9 @@ export class HistoryService {
           const fcm = type === 'gas' ? (Number((r as any).fcm) || 1.0727) : 1;
           const hasVirtual = (r as any).virtual !== undefined && (r as any).virtual !== null && (r as any).virtual !== '';
 
-          if (isLikelyOdometerAsConsumption(reading, consToCheck, c, adj, fcm, hasVirtual)) {
-            // Registro histórico de mês-base onde o ponteiro inteiro foi gravado como consumo:
-            // preserva o ponteiro (reading) como referência do próximo mês, mas zera consumo/custo anterior.
+          if (isBaselinePointerOnlyMonth || isLikelyOdometerAsConsumption(reading, consToCheck, c, adj, fcm, hasVirtual)) {
+            // Mês-base não cadastrado na utilidade ou odômetro gravado como consumo:
+            // preserva apenas o ponteiro físico (reading) para cálculo de diferença, zerando consumo/custo anterior.
             consumption = 0;
             cost = 0;
           } else if ((r as any).cost !== undefined && (r as any).cost !== null && !isNaN(Number((r as any).cost))) {
@@ -530,8 +567,17 @@ export class HistoryService {
           }
         } else if (typeof r === 'number') {
           reading = Number(r) || 0;
-          consumption = Number(r) || 0;
-          cost = consumption * unitPrice;
+          consumption = isBaselinePointerOnlyMonth ? 0 : (Number(r) || 0);
+          cost = isBaselinePointerOnlyMonth ? 0 : (consumption * unitPrice);
+        }
+
+        // Em mês com lista explícita, ignora resíduos de lojas órfãs fora da lista (exceto semente de leitura-base zerada)
+        if (allowedIdsInMonth !== null && !allowedIdsInMonth.has(storeId)) {
+          if (m === immediatePrev && consumption === 0 && reading > 0) {
+            cost = 0;
+          } else {
+            continue;
+          }
         }
 
         // Recupera metadados salvos na própria leitura ou mapeados pelo ID
@@ -544,7 +590,7 @@ export class HistoryService {
 
         const hasValidData = reading > 0 || consumption > 0 || cost > 0;
         if (hasValidData) {
-          const entry = { reading, consumption, cost, month: m };
+          const entry = { reading, consumption, cost, month: isBaselinePointerOnlyMonth ? '' : m };
           result.set(storeId, entry);
 
           if (normLuc) {

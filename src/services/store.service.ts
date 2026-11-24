@@ -67,6 +67,71 @@ export function isStoreActiveInMonth(store: Store, month: string, isExplicitlyIn
 }
 
 /**
+ * Verifica se uma loja está marcada como "Só ADM" (oculta para o Técnico em Campo) em uma utilidade específica.
+ * Energia (luz), Água (agua) e Gás (gas) são 100% independentes entre si.
+ */
+export function isStoreHiddenFromTech(
+  store: Store | null | undefined,
+  utility: 'luz' | 'agua' | 'gas'
+): boolean {
+  if (!store) return false;
+  if (utility === 'luz' && store.hiddenFromTechLuz !== undefined) {
+    return store.hiddenFromTechLuz;
+  }
+  if (utility === 'agua' && store.hiddenFromTechAgua !== undefined) {
+    return store.hiddenFromTechAgua;
+  }
+  if (utility === 'gas' && store.hiddenFromTechGas !== undefined) {
+    return store.hiddenFromTechGas;
+  }
+  return Boolean(store.hiddenFromTech);
+}
+
+interface UtilityHiddenMemory {
+  lucs: string[];
+  contratos: string[];
+}
+
+type HiddenTechRegistry = Record<'luz' | 'agua' | 'gas', UtilityHiddenMemory>;
+
+function createEmptyHiddenRegistry(): HiddenTechRegistry {
+  return {
+    luz: { lucs: [], contratos: [] },
+    agua: { lucs: [], contratos: [] },
+    gas: { lucs: [], contratos: [] }
+  };
+}
+
+function setStoreHiddenForUtility(
+  store: Store,
+  hidden: boolean,
+  utility?: 'luz' | 'agua' | 'gas'
+): Store {
+  if (!utility) {
+    return {
+      ...store,
+      hiddenFromTech: hidden,
+      hiddenFromTechLuz: hidden,
+      hiddenFromTechAgua: hidden,
+      hiddenFromTechGas: hidden
+    };
+  }
+
+  const hasLegacyGlobal = store.hiddenFromTech !== undefined;
+  const nextLuz = utility === 'luz' ? hidden : (hasLegacyGlobal ? isStoreHiddenFromTech(store, 'luz') : store.hiddenFromTechLuz);
+  const nextAgua = utility === 'agua' ? hidden : (hasLegacyGlobal ? isStoreHiddenFromTech(store, 'agua') : store.hiddenFromTechAgua);
+  const nextGas = utility === 'gas' ? hidden : (hasLegacyGlobal ? isStoreHiddenFromTech(store, 'gas') : store.hiddenFromTechGas);
+
+  return {
+    ...store,
+    hiddenFromTechLuz: nextLuz,
+    hiddenFromTechAgua: nextAgua,
+    hiddenFromTechGas: nextGas,
+    hiddenFromTech: undefined
+  };
+}
+
+/**
  * Gera um UUID seguro com fallback para ambientes sem suporte a crypto.randomUUID (ex: HTTP local ou webviews legadas)
  */
 export function generateUUID(): string {
@@ -83,6 +148,7 @@ export function generateUUID(): string {
 export class StoreService {
   private readonly STORAGE_KEY = 'shop_rateio_stores_data';
   private readonly MONTHLY_LISTS_STORAGE_KEY = 'shop_rateio_monthly_store_lists';
+  private readonly HIDDEN_REGISTRY_STORAGE_KEY = 'shop_rateio_hidden_tech_registry_v2';
   private indexedDb: IndexedDbService = ({} as any);
   private supabase: SupabaseService = ({} as any);
 
@@ -99,6 +165,8 @@ export class StoreService {
 
   private monthlyStoreListsSignal = signal<Record<string, string[]>>(this.loadInitialMonthlyLists());
   readonly monthlyStoreLists = computed(() => this.monthlyStoreListsSignal());
+
+  private hiddenRegistrySignal = signal<HiddenTechRegistry>(this.loadInitialHiddenRegistry(this.storesSignal()));
 
   private isLocalWriteInFlight = false;
   private suppressRealtimeUntilMs = 0;
@@ -200,11 +268,9 @@ export class StoreService {
       if (typeof this.supabase?.syncMonthlyStoreLists === 'function') {
         listsOk = await this.supabase.syncMonthlyStoreLists(this.monthlyStoreListsSignal());
       }
-      const hiddenStores = this.storesSignal().filter(s => s.hiddenFromTech === true);
-      if (hiddenStores.length > 0 && typeof this.supabase?.syncHiddenFromTech === 'function') {
-        const hiddenIds = hiddenStores.map(s => s.id);
-        const hiddenLucs = Array.from(new Set(hiddenStores.map(s => normalizeLuc(s.luc)).filter(Boolean)));
-        hiddenOk = await this.supabase.syncHiddenFromTech(hiddenIds, hiddenLucs);
+      if (typeof this.supabase?.syncHiddenFromTech === 'function') {
+        const payload = this.buildHiddenFromTechPayload(this.storesSignal());
+        hiddenOk = await this.supabase.syncHiddenFromTech(payload);
       }
       return { storesOk, listsOk, hiddenOk };
     } finally {
@@ -230,21 +296,90 @@ export class StoreService {
           this.supabase.syncStores(finalStores).catch(() => {});
         }
 
-        // Mescla configuração de lojas ocultas do técnico (armazenada em bills/__hidden_from_tech_v1__)
-        const localHiddenIds = new Set(local.filter(s => s.hiddenFromTech).map(s => String(s.id)));
-        const localHiddenLucs = new Set(local.filter(s => s.hiddenFromTech).map(s => normalizeLuc(s.luc)).filter(Boolean));
-        let remoteHidden: { hiddenIds: string[]; hiddenLucs: string[] } | null = null;
+        // Mescla configuração de lojas ocultas do técnico por utilidade (armazenada em bills/__hidden_from_tech_v1__)
+        const localPayload = this.buildHiddenFromTechPayload(local);
+        let remoteHidden: Awaited<ReturnType<SupabaseService['fetchHiddenFromTech']>> = null;
         if (typeof this.supabase?.fetchHiddenFromTech === 'function') {
           remoteHidden = await this.supabase.fetchHiddenFromTech();
         }
         if (this.isLocalWriteInFlight) return;
-        const hiddenIdSet = remoteHidden !== null ? new Set(remoteHidden.hiddenIds.map(String)) : localHiddenIds;
-        const hiddenLucSet = remoteHidden !== null ? new Set(remoteHidden.hiddenLucs.map(normalizeLuc).filter(Boolean)) : localHiddenLucs;
 
-        finalStores = finalStores.map(s => {
-          const isHidden = hiddenIdSet.has(String(s.id)) || (!!s.luc && hiddenLucSet.has(normalizeLuc(s.luc)));
-          return isHidden ? { ...s, hiddenFromTech: true } : { ...s, hiddenFromTech: false };
-        });
+        if (remoteHidden && remoteHidden.byUtility) {
+          const luzIds = new Set(remoteHidden.byUtility.luz.hiddenIds.map(String));
+          const luzLucs = new Set(remoteHidden.byUtility.luz.hiddenLucs.map(normalizeLuc).filter(Boolean));
+          const luzCtrs = new Set((remoteHidden.byUtility.luz.hiddenContratos || []).map(normalizeContract).filter(Boolean));
+          const aguaIds = new Set(remoteHidden.byUtility.agua.hiddenIds.map(String));
+          const aguaLucs = new Set(remoteHidden.byUtility.agua.hiddenLucs.map(normalizeLuc).filter(Boolean));
+          const aguaCtrs = new Set((remoteHidden.byUtility.agua.hiddenContratos || []).map(normalizeContract).filter(Boolean));
+          const gasIds = new Set(remoteHidden.byUtility.gas.hiddenIds.map(String));
+          const gasLucs = new Set(remoteHidden.byUtility.gas.hiddenLucs.map(normalizeLuc).filter(Boolean));
+          const gasCtrs = new Set((remoteHidden.byUtility.gas.hiddenContratos || []).map(normalizeContract).filter(Boolean));
+
+          const syncedReg: HiddenTechRegistry = {
+            luz: { lucs: Array.from(luzLucs), contratos: Array.from(luzCtrs) },
+            agua: { lucs: Array.from(aguaLucs), contratos: Array.from(aguaCtrs) },
+            gas: { lucs: Array.from(gasLucs), contratos: Array.from(gasCtrs) }
+          };
+          this.hiddenRegistrySignal.set(syncedReg);
+          this.persistHiddenRegistry(syncedReg);
+
+          finalStores = finalStores.map(s => {
+            const normL = s.luc ? normalizeLuc(s.luc) : '';
+            const normC = s.contrato ? normalizeContract(s.contrato) : '';
+            return {
+              ...s,
+              hiddenFromTechLuz: s.usesLuz ? (luzIds.has(String(s.id)) || (!!normL && luzLucs.has(normL)) || (!!normC && luzCtrs.has(normC))) : undefined,
+              hiddenFromTechAgua: s.usesAgua ? (aguaIds.has(String(s.id)) || (!!normL && aguaLucs.has(normL)) || (!!normC && aguaCtrs.has(normC))) : undefined,
+              hiddenFromTechGas: s.usesGas ? (gasIds.has(String(s.id)) || (!!normL && gasLucs.has(normL)) || (!!normC && gasCtrs.has(normC))) : undefined,
+              hiddenFromTech: undefined
+            };
+          });
+        } else if (remoteHidden !== null) {
+          // Migração transparente do formato v1 legado
+          const hiddenIdSet = new Set(remoteHidden.hiddenIds.map(String));
+          const hiddenLucSet = new Set(remoteHidden.hiddenLucs.map(normalizeLuc).filter(Boolean));
+          const migratedLucs = Array.from(hiddenLucSet);
+          const migratedReg: HiddenTechRegistry = {
+            luz: { lucs: [...migratedLucs], contratos: [] },
+            agua: { lucs: [...migratedLucs], contratos: [] },
+            gas: { lucs: [...migratedLucs], contratos: [] }
+          };
+          this.hiddenRegistrySignal.set(migratedReg);
+          this.persistHiddenRegistry(migratedReg);
+
+          finalStores = finalStores.map(s => {
+            const isHidden = hiddenIdSet.has(String(s.id)) || (!!s.luc && hiddenLucSet.has(normalizeLuc(s.luc)));
+            return {
+              ...s,
+              hiddenFromTechLuz: s.usesLuz ? isHidden : undefined,
+              hiddenFromTechAgua: s.usesAgua ? isHidden : undefined,
+              hiddenFromTechGas: s.usesGas ? isHidden : undefined,
+              hiddenFromTech: undefined
+            };
+          });
+        } else {
+          const luzIds = new Set(localPayload.byUtility.luz.hiddenIds);
+          const luzLucs = new Set(localPayload.byUtility.luz.hiddenLucs);
+          const luzCtrs = new Set(localPayload.byUtility.luz.hiddenContratos || []);
+          const aguaIds = new Set(localPayload.byUtility.agua.hiddenIds);
+          const aguaLucs = new Set(localPayload.byUtility.agua.hiddenLucs);
+          const aguaCtrs = new Set(localPayload.byUtility.agua.hiddenContratos || []);
+          const gasIds = new Set(localPayload.byUtility.gas.hiddenIds);
+          const gasLucs = new Set(localPayload.byUtility.gas.hiddenLucs);
+          const gasCtrs = new Set(localPayload.byUtility.gas.hiddenContratos || []);
+
+          finalStores = finalStores.map(s => {
+            const normL = s.luc ? normalizeLuc(s.luc) : '';
+            const normC = s.contrato ? normalizeContract(s.contrato) : '';
+            return {
+              ...s,
+              hiddenFromTechLuz: s.usesLuz ? (luzIds.has(String(s.id)) || (!!normL && luzLucs.has(normL)) || (!!normC && luzCtrs.has(normC))) : undefined,
+              hiddenFromTechAgua: s.usesAgua ? (aguaIds.has(String(s.id)) || (!!normL && aguaLucs.has(normL)) || (!!normC && aguaCtrs.has(normC))) : undefined,
+              hiddenFromTechGas: s.usesGas ? (gasIds.has(String(s.id)) || (!!normL && gasLucs.has(normL)) || (!!normC && gasCtrs.has(normC))) : undefined,
+              hiddenFromTech: undefined
+            };
+          });
+        }
 
         this.storesSignal.set(finalStores);
         if (typeof localStorage !== 'undefined') {
@@ -390,22 +525,211 @@ export class StoreService {
     }
   }
 
-  private syncHiddenFromTechConfig(list: Store[]) {
-    const hiddenStores = list.filter(s => s.hiddenFromTech === true);
-    const hiddenIds = hiddenStores.map(s => s.id);
-    const hiddenLucs = Array.from(new Set(hiddenStores.map(s => normalizeLuc(s.luc)).filter(Boolean)));
-    this.supabase?.syncHiddenFromTech?.(hiddenIds, hiddenLucs)?.catch?.(() => {});
+  private loadInitialHiddenRegistry(initialStores: Store[]): HiddenTechRegistry {
+    const reg = createEmptyHiddenRegistry();
+
+    if (typeof localStorage !== 'undefined') {
+      try {
+        if (localStorage.getItem(this.CLEAN_SLATE_KEY) !== 'done') {
+          localStorage.removeItem(this.HIDDEN_REGISTRY_STORAGE_KEY);
+        } else {
+          const raw = localStorage.getItem(this.HIDDEN_REGISTRY_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            for (const u of ['luz', 'agua', 'gas'] as const) {
+              if (parsed?.[u]) {
+                reg[u].lucs = Array.from(new Set((parsed[u].lucs || []).map(normalizeLuc).filter(Boolean)));
+                reg[u].contratos = Array.from(new Set((parsed[u].contratos || []).map(normalizeContract).filter(Boolean)));
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignora falhas de leitura do cache local
+      }
+    }
+
+    // Semeia também qualquer loja já marcada como Só ADM no catálogo atual
+    for (const u of ['luz', 'agua', 'gas'] as const) {
+      const usesU = (s: Store) => u === 'luz' ? s.usesLuz : (u === 'agua' ? s.usesAgua : s.usesGas);
+      const lucSet = new Set(reg[u].lucs);
+      const ctrSet = new Set(reg[u].contratos);
+
+      for (const s of initialStores) {
+        if (!usesU(s) || !isStoreHiddenFromTech(s, u)) continue;
+        const normC = normalizeContract(s.contrato);
+        const normL = normalizeLuc(s.luc);
+        if (normC) ctrSet.add(normC);
+        if (normL) {
+          const hasVisibleSibling = initialStores.some(
+            other => usesU(other) && normalizeLuc(other.luc) === normL && !isStoreHiddenFromTech(other, u)
+          );
+          if (!hasVisibleSibling) lucSet.add(normL);
+        }
+      }
+
+      reg[u].lucs = Array.from(lucSet);
+      reg[u].contratos = Array.from(ctrSet);
+    }
+
+    return reg;
+  }
+
+  private persistHiddenRegistry(reg: HiddenTechRegistry) {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(this.HIDDEN_REGISTRY_STORAGE_KEY, JSON.stringify(reg));
+      } catch {
+        // Ignora erro de quota do localStorage
+      }
+    }
+  }
+
+  private ensureHiddenRegistrySignal() {
+    if (typeof this.hiddenRegistrySignal !== 'function') {
+      const currentStores = typeof this.storesSignal === 'function' ? this.storesSignal() : [];
+      this.hiddenRegistrySignal = signal<HiddenTechRegistry>(this.loadInitialHiddenRegistry(currentStores));
+    }
+    return this.hiddenRegistrySignal;
+  }
+
+  private updateHiddenRegistryForStores(
+    allStores: Store[],
+    targetIds: Set<string>,
+    hidden: boolean,
+    utilities: Array<'luz' | 'agua' | 'gas'>
+  ) {
+    this.ensureHiddenRegistrySignal().update(curr => {
+      const next: HiddenTechRegistry = {
+        luz: { lucs: [...curr.luz.lucs], contratos: [...curr.luz.contratos] },
+        agua: { lucs: [...curr.agua.lucs], contratos: [...curr.agua.contratos] },
+        gas: { lucs: [...curr.gas.lucs], contratos: [...curr.gas.contratos] }
+      };
+
+      for (const u of utilities) {
+        const usesU = (s: Store) => u === 'luz' ? s.usesLuz : (u === 'agua' ? s.usesAgua : s.usesGas);
+        const lucSet = new Set(next[u].lucs);
+        const ctrSet = new Set(next[u].contratos);
+
+        for (const s of allStores) {
+          if (!targetIds.has(s.id)) continue;
+          const normL = normalizeLuc(s.luc);
+          const normC = normalizeContract(s.contrato);
+
+          if (hidden) {
+            if (normC) ctrSet.add(normC);
+            if (normL) {
+              const hasVisibleSibling = allStores.some(
+                other => usesU(other) && normalizeLuc(other.luc) === normL && !isStoreHiddenFromTech(other, u)
+              );
+              if (!hasVisibleSibling) {
+                lucSet.add(normL);
+              }
+            }
+          } else {
+            if (normC) ctrSet.delete(normC);
+            if (normL) lucSet.delete(normL);
+          }
+        }
+
+        next[u] = {
+          lucs: Array.from(lucSet),
+          contratos: Array.from(ctrSet)
+        };
+      }
+
+      this.persistHiddenRegistry(next);
+      return next;
+    });
   }
 
   /**
-   * Alterna se uma loja fica oculta para o Técnico em Campo (TEC).
-   * A loja continua 100% ativa no rateio, cálculos e exportação SAP para ADM.
+   * Determina se uma loja importada/adicionada em meses futuros deve herdar automaticamente o status "Só ADM"
+   * na utilidade especificada (Luz, Água ou Gás), preservando 100% de isolamento entre utilidades e respeitando
+   * reversões explícitas para "👁️ Téc.".
    */
-  toggleHiddenFromTech(id: string) {
+  shouldInheritHiddenFromTech(
+    type: 'luz' | 'agua' | 'gas',
+    luc?: string | null,
+    contrato?: string | null,
+    storeList: Store[] = typeof this.storesSignal === 'function' ? this.storesSignal() : []
+  ): boolean {
+    const normL = normalizeLuc(luc);
+    const normC = normalizeContract(contrato);
+    const reg = this.ensureHiddenRegistrySignal()()[type];
+
+    if (normC && reg.contratos.includes(normC)) {
+      return true;
+    }
+    if (normL && reg.lucs.includes(normL)) {
+      return true;
+    }
+
+    const usesU = (s: Store) => type === 'luz' ? s.usesLuz : (type === 'agua' ? s.usesAgua : s.usesGas);
+    if (normC && storeList.some(s => usesU(s) && normalizeContract(s.contrato) === normC && isStoreHiddenFromTech(s, type))) {
+      return true;
+    }
+    if (normL) {
+      const sameLucStores = storeList.filter(s => usesU(s) && normalizeLuc(s.luc) === normL);
+      if (sameLucStores.length > 0 && sameLucStores.every(s => isStoreHiddenFromTech(s, type))) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private buildHiddenFromTechPayload(list: Store[]) {
+    const reg = this.ensureHiddenRegistrySignal()();
+    const collectFor = (u: 'luz' | 'agua' | 'gas') => {
+      const usesU = (s: Store) => u === 'luz' ? s.usesLuz : (u === 'agua' ? s.usesAgua : s.usesGas);
+      const hiddenStores = list.filter(s => usesU(s) && isStoreHiddenFromTech(s, u));
+      const storeLucs = hiddenStores
+        .map(s => normalizeLuc(s.luc))
+        .filter(normL => {
+          if (!normL) return false;
+          return !list.some(other => usesU(other) && normalizeLuc(other.luc) === normL && !isStoreHiddenFromTech(other, u));
+        });
+      const storeContratos = hiddenStores.map(s => normalizeContract(s.contrato)).filter(Boolean);
+
+      return {
+        hiddenIds: hiddenStores.map(s => String(s.id)),
+        hiddenLucs: Array.from(new Set([...reg[u].lucs, ...storeLucs])),
+        hiddenContratos: Array.from(new Set([...reg[u].contratos, ...storeContratos]))
+      };
+    };
+
+    return {
+      version: 2 as const,
+      byUtility: {
+        luz: collectFor('luz'),
+        agua: collectFor('agua'),
+        gas: collectFor('gas')
+      }
+    };
+  }
+
+  private syncHiddenFromTechConfig(list: Store[]) {
+    const payload = this.buildHiddenFromTechPayload(list);
+    this.supabase?.syncHiddenFromTech?.(payload)?.catch?.(() => {});
+  }
+
+  /**
+   * Alterna se uma loja fica oculta para o Técnico em Campo (TEC) na utilidade especificada (Luz, Água ou Gás).
+   * A loja continua 100% ativa no rateio, cálculos e exportação SAP para ADM, e as demais utilidades não são afetadas.
+   */
+  toggleHiddenFromTech(id: string, utility?: 'luz' | 'agua' | 'gas') {
+    let nextHiddenState = false;
+    const targetUtilities: Array<'luz' | 'agua' | 'gas'> = utility ? [utility] : ['luz', 'agua', 'gas'];
+
     this.storesSignal.update(stores => {
-      const updated = stores.map(s =>
-        s.id === id ? { ...s, hiddenFromTech: !s.hiddenFromTech } : s
-      );
+      const updated = stores.map(s => {
+        if (s.id !== id) return s;
+        const currentlyHidden = utility ? isStoreHiddenFromTech(s, utility) : Boolean(s.hiddenFromTech);
+        nextHiddenState = !currentlyHidden;
+        return setStoreHiddenForUtility(s, nextHiddenState, utility);
+      });
+      this.updateHiddenRegistryForStores(updated, new Set([id]), nextHiddenState, targetUtilities);
       this.persistStores(updated);
       this.syncHiddenFromTechConfig(updated);
       return updated;
@@ -413,15 +737,18 @@ export class StoreService {
   }
 
   /**
-   * Define em lote a visibilidade de múltiplas lojas para o Técnico em Campo (TEC).
+   * Define em lote a visibilidade de múltiplas lojas para o Técnico em Campo (TEC) na utilidade especificada.
    */
-  setHiddenFromTechBatch(ids: string[], hidden: boolean) {
+  setHiddenFromTechBatch(ids: string[], hidden: boolean, utility?: 'luz' | 'agua' | 'gas') {
     if (!ids || ids.length === 0) return;
     const idSet = new Set(ids);
+    const targetUtilities: Array<'luz' | 'agua' | 'gas'> = utility ? [utility] : ['luz', 'agua', 'gas'];
+
     this.storesSignal.update(stores => {
       const updated = stores.map(s =>
-        idSet.has(s.id) ? { ...s, hiddenFromTech: hidden } : s
+        idSet.has(s.id) ? setStoreHiddenForUtility(s, hidden, utility) : s
       );
+      this.updateHiddenRegistryForStores(updated, idSet, hidden, targetUtilities);
       this.persistStores(updated);
       this.syncHiddenFromTechConfig(updated);
       return updated;
@@ -435,16 +762,20 @@ export class StoreService {
     this.isLocalWriteInFlight = true;
     this.suppressRealtimeUntilMs = Date.now() + 4000;
     try {
+      const emptyReg = createEmptyHiddenRegistry();
       this.storesSignal.set([]);
       this.monthlyStoreListsSignal.set({});
+      this.hiddenRegistrySignal.set(emptyReg);
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(this.STORAGE_KEY, JSON.stringify([]));
         localStorage.removeItem(this.MONTHLY_LISTS_STORAGE_KEY);
+        localStorage.removeItem(this.HIDDEN_REGISTRY_STORAGE_KEY);
       }
       await this.indexedDb?.saveStores?.([]);
       await this.indexedDb?.saveMonthlyStoreLists?.({});
       await this.supabase?.clearAllStores?.();
       await this.supabase?.syncMonthlyStoreLists?.({});
+      await this.supabase?.syncHiddenFromTech?.(this.buildHiddenFromTechPayload([]));
     } finally {
       this.isLocalWriteInFlight = false;
       this.suppressRealtimeUntilMs = Date.now() + 1500;
@@ -460,14 +791,24 @@ export class StoreService {
     this.persistStores(list);
   }
 
+  private hasAnyMonthlyListForType(type: 'luz' | 'agua' | 'gas', lists: Record<string, string[]> = this.monthlyStoreListsSignal()): boolean {
+    const prefix = `${type}_`;
+    return Object.keys(lists).some(k => k.startsWith(prefix));
+  }
+
   /**
-   * Verifica se um mês possui lista mensal de lojas importada ou faturas salvas
+   * Verifica se um mês possui lista mensal de lojas importada (respeitando isolamento por utilidade)
    */
   hasMonthlyList(type: 'luz' | 'agua' | 'gas', month: string): boolean {
     const key = `${type}_${month}`;
     const lists = this.monthlyStoreListsSignal();
     if (key in lists) {
       return (lists[key]?.length || 0) > 0;
+    }
+
+    // Se esta utilidade já opera por listas mensais explícitas, meses fora da lista estão em branco
+    if (this.hasAnyMonthlyListForType(type, lists)) {
+      return false;
     }
 
     // Fallback legado apenas se nenhuma lista por utilidade existir para o mês
@@ -477,12 +818,22 @@ export class StoreService {
 
     const historyBills = this.getHistoryBillsFallback();
     const bill = historyBills[key];
-    return !!(bill && bill.readings && Object.keys(bill.readings).length > 0);
+    if (!bill || !bill.readings) return false;
+    const readingIds = Object.keys(bill.readings);
+    if (readingIds.length === 0) return false;
+
+    const currentStores = this.storesSignal();
+    if (currentStores.length === 0) return true;
+    const idSet = new Set(readingIds);
+    return currentStores.some(s => {
+      if (!idSet.has(s.id)) return false;
+      return type === 'luz' ? s.usesLuz : (type === 'agua' ? s.usesAgua : s.usesGas);
+    });
   }
 
   /**
    * Retorna as lojas pertencentes a um mês específico de referência.
-   * Se o mês não possuir lista mensal importada e nem histórico, retorna vazio ([]).
+   * Se o mês não possuir lista mensal importada e nem histórico válido, retorna vazio ([]).
    */
   getStoresForMonth(type: 'luz' | 'agua' | 'gas', month: string, includeInactive: boolean = true): Store[] {
     const key = `${type}_${month}`;
@@ -507,6 +858,11 @@ export class StoreService {
 
         return true;
       });
+    }
+
+    // Se esta utilidade já possui controle por listas mensais, meses sem lista ficam estritamente vazios ([])
+    if (this.hasAnyMonthlyListForType(type, lists)) {
+      return [];
     }
 
     let storeIds: string[] | undefined;
@@ -544,7 +900,7 @@ export class StoreService {
   }
 
   /**
-   * Retorna os meses (YYYY-MM) que possuem lista mensal importada ou histórico
+   * Retorna os meses (YYYY-MM) que possuem lista mensal importada (ou histórico legado válido)
    */
   getAvailableMonths(type?: 'luz' | 'agua' | 'gas'): string[] {
     const monthsSet = new Set<string>();
@@ -564,6 +920,11 @@ export class StoreService {
       }
     }
 
+    // Se a utilidade já opera por listas mensais, não inclui faturas órfãs de meses sem lista
+    if (type && this.hasAnyMonthlyListForType(type, lists)) {
+      return Array.from(monthsSet).sort().reverse();
+    }
+
     const historyBills = this.getHistoryBillsFallback();
     for (const [k, bill] of Object.entries(historyBills)) {
       if (!bill || !bill.readings || Object.keys(bill.readings).length === 0) continue;
@@ -571,13 +932,22 @@ export class StoreService {
         if (k in lists && (!lists[k] || lists[k].length === 0)) continue;
         if (k.startsWith(`${type}_`)) {
           const m = k.substring(type.length + 1);
-          if (m && /^\d{4}-\d{2}$/.test(m)) monthsSet.add(m);
+          if (m && /^\d{4}-\d{2}$/.test(m) && this.hasMonthlyList(type, m)) {
+            monthsSet.add(m);
+          }
         }
       } else {
         if (k in lists && (!lists[k] || lists[k].length === 0)) continue;
         const parts = k.split('_');
-        const m = parts.length > 1 ? parts[1] : parts[0];
-        if (m && /^\d{4}-\d{2}$/.test(m)) monthsSet.add(m);
+        if (parts.length === 2 && (parts[0] === 'luz' || parts[0] === 'agua' || parts[0] === 'gas')) {
+          const uType = parts[0] as 'luz' | 'agua' | 'gas';
+          const m = parts[1];
+          if (!this.hasAnyMonthlyListForType(uType, lists) && /^\d{4}-\d{2}$/.test(m) && this.hasMonthlyList(uType, m)) {
+            monthsSet.add(m);
+          }
+        } else if (parts.length === 1 && /^\d{4}-\d{2}$/.test(parts[0])) {
+          monthsSet.add(parts[0]);
+        }
       }
     }
 
@@ -654,6 +1024,8 @@ export class StoreService {
       return type === 'luz' ? store.usesLuz : (type === 'agua' ? store.usesAgua : store.usesGas);
     };
 
+    let hiddenInherited = false;
+
     for (const req of requests) {
       // 1. Loja já vinculada ou indicada para vinculação por ID
       const targetId = req.linkExistingStoreId || req.storeId;
@@ -661,11 +1033,17 @@ export class StoreService {
         const idx = list.findIndex(s => s.id === targetId);
         if (idx > -1) {
           const existing = list[idx];
-          const needsUtilityLink = !usesUtility(existing) || existing.active === false;
+          const wasLinked = usesUtility(existing);
+          const needsUtilityLink = !wasLinked || existing.active === false;
           if (needsUtilityLink) {
-            list[idx] = setUtilityFlag(existing);
+            let updated = setUtilityFlag(existing);
+            if (!wasLinked && this.shouldInheritHiddenFromTech(type, updated.luc, updated.contrato, list)) {
+              updated = setStoreHiddenForUtility(updated, true, type);
+              hiddenInherited = true;
+            }
+            list[idx] = updated;
             storesModified = true;
-            if (req.linkExistingStoreId || !usesUtility(existing)) {
+            if (req.linkExistingStoreId || !wasLinked) {
               linkedCount++;
             }
           }
@@ -703,15 +1081,20 @@ export class StoreService {
         if (existingIdx > -1) {
           const existing = list[existingIdx];
           const wasLinked = usesUtility(existing);
-          const updated = setUtilityFlag(existing);
+          let updated = setUtilityFlag(existing);
           if (!updated.contrato && cleanContrato) updated.contrato = cleanContrato;
           if (!updated.meterNumber && cleanMeter) updated.meterNumber = cleanMeter;
+          if (!wasLinked && this.shouldInheritHiddenFromTech(type, updated.luc, updated.contrato, list)) {
+            updated = setStoreHiddenForUtility(updated, true, type);
+            hiddenInherited = true;
+          }
           list[existingIdx] = updated;
           storesModified = true;
           if (!wasLinked) linkedCount++;
           resolvedIds.push(updated.id);
         } else {
-          const newStore: Store = {
+          const inheritHidden = this.shouldInheritHiddenFromTech(type, cleanLuc, cleanContrato, list);
+          let newStore: Store = {
             id: generateUUID(),
             luc: cleanLuc || cleanContrato || 'SEM-LUC',
             name: cleanName || cleanLuc || 'Nova Loja',
@@ -722,6 +1105,10 @@ export class StoreService {
             usesAgua: type === 'agua',
             usesGas: type === 'gas'
           };
+          if (inheritHidden) {
+            newStore = setStoreHiddenForUtility(newStore, true, type);
+            hiddenInherited = true;
+          }
           list.push(newStore);
           storesModified = true;
           createdCount++;
@@ -736,6 +1123,9 @@ export class StoreService {
     if (storesModified) {
       this.storesSignal.set(list);
       this.persistStores(list);
+      if (hiddenInherited) {
+        this.syncHiddenFromTechConfig(list);
+      }
     }
 
     const validUniqueIds = Array.from(new Set(resolvedIds.filter(Boolean)));
@@ -868,10 +1258,15 @@ export class StoreService {
     this.isLocalWriteInFlight = true;
     this.suppressRealtimeUntilMs = Date.now() + 4000;
     try {
+      const emptyReg = createEmptyHiddenRegistry();
       this.storesSignal.set([]);
       this.persistStores([], false);
       this.monthlyStoreListsSignal.set({});
       this.persistMonthlyStoreLists({}, false);
+      this.hiddenRegistrySignal.set(emptyReg);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(this.HIDDEN_REGISTRY_STORAGE_KEY);
+      }
 
       await this.indexedDb?.saveStores?.([]);
       if (typeof this.supabase?.clearAllStores === 'function') {
@@ -879,6 +1274,9 @@ export class StoreService {
       }
       if (typeof this.supabase?.syncMonthlyStoreLists === 'function') {
         await this.supabase.syncMonthlyStoreLists({});
+      }
+      if (typeof this.supabase?.syncHiddenFromTech === 'function') {
+        await this.supabase.syncHiddenFromTech(this.buildHiddenFromTechPayload([]));
       }
     } finally {
       this.isLocalWriteInFlight = false;
@@ -899,15 +1297,40 @@ export class StoreService {
   }
 
   addStore(store: Omit<Store, 'id'>, referenceMonth?: string) {
-    const newStore: Store = { 
+    let newStore: Store = { 
       ...store, 
       id: generateUUID(),
       active: store.active !== undefined ? store.active : true,
       _offlineCreated: true as any
     };
+
+    let inheritedAny = false;
+    const currentStores = this.storesSignal();
+    if (store.usesLuz && store.hiddenFromTechLuz === undefined && store.hiddenFromTech === undefined) {
+      if (this.shouldInheritHiddenFromTech('luz', store.luc, store.contrato, currentStores)) {
+        newStore = setStoreHiddenForUtility(newStore, true, 'luz');
+        inheritedAny = true;
+      }
+    }
+    if (store.usesAgua && store.hiddenFromTechAgua === undefined && store.hiddenFromTech === undefined) {
+      if (this.shouldInheritHiddenFromTech('agua', store.luc, store.contrato, currentStores)) {
+        newStore = setStoreHiddenForUtility(newStore, true, 'agua');
+        inheritedAny = true;
+      }
+    }
+    if (store.usesGas && store.hiddenFromTechGas === undefined && store.hiddenFromTech === undefined) {
+      if (this.shouldInheritHiddenFromTech('gas', store.luc, store.contrato, currentStores)) {
+        newStore = setStoreHiddenForUtility(newStore, true, 'gas');
+        inheritedAny = true;
+      }
+    }
+
     this.storesSignal.update(list => {
       const updated = [...list, newStore];
       this.persistStores(updated);
+      if (inheritedAny) {
+        this.syncHiddenFromTechConfig(updated);
+      }
       return updated;
     });
 
@@ -1050,8 +1473,11 @@ export class StoreService {
       (type !== 'agua' && s.usesAgua) ||
       (type !== 'gas' && s.usesGas);
 
-    // Encontra a lista mensal mais recente desta utilidade (<= referenceMonth) para isolar substituições e ausências por utilidade
+    // Encontra a lista mensal mais recente desta utilidade (<= referenceMonth) e todo o histórico desta utilidade
+    // para garantir 100% de independência entre Luz, Água e Gás (nunca usar cadastro de outra utilidade como "mantida").
+    const hasMonthlyListsForType = this.hasAnyMonthlyListForType(type, monthlyLists);
     let latestPriorListIds: Set<string> | null = null;
+    const historicalUtilityIds = new Set<string>();
     const priorMonthsForType = Object.entries(monthlyLists)
       .filter(([k, ids]) => k.startsWith(`${type}_`) && Array.isArray(ids) && ids.length > 0)
       .map(([k, ids]) => ({ month: k.substring(type.length + 1), ids }))
@@ -1059,7 +1485,22 @@ export class StoreService {
       .sort((a, b) => b.month.localeCompare(a.month));
     if (priorMonthsForType.length > 0) {
       latestPriorListIds = new Set(priorMonthsForType[0].ids);
+      for (const entry of priorMonthsForType) {
+        entry.ids.forEach(id => historicalUtilityIds.add(id));
+      }
+    } else if (hasMonthlyListsForType) {
+      latestPriorListIds = new Set<string>();
     }
+
+    const isActiveInThisUtility = (s: Store): boolean =>
+      s.active !== false &&
+      usesThisUtil(s) &&
+      (latestPriorListIds === null ? true : latestPriorListIds.has(s.id));
+
+    const wasPreviouslyInThisUtility = (s: Store): boolean =>
+      !isActiveInThisUtility(s) &&
+      usesThisUtil(s) &&
+      (latestPriorListIds === null ? s.active === false : historicalUtilityIds.has(s.id));
 
     const isPresentInFutureMonthOfType = (storeId: string): boolean => {
       for (const [key, ids] of Object.entries(monthlyLists)) {
@@ -1092,7 +1533,8 @@ export class StoreService {
       brandNew: [],
       duplicateRows: [],
       missingStores: [],
-      rowActions: []
+      rowActions: [],
+      willBeHiddenFromTech: []
     };
 
     interface PreparedItem {
@@ -1117,6 +1559,7 @@ export class StoreService {
 
       if (!cleanLuc) {
         preview.rowActions[idx] = 'duplicate';
+        preview.willBeHiddenFromTech![idx] = false;
         return;
       }
 
@@ -1129,6 +1572,7 @@ export class StoreService {
         result.duplicateRowsIgnored = (result.duplicateRowsIgnored || 0) + 1;
         preview.duplicateRows.push({ luc: cleanLuc, contrato: cleanContrato, name: cleanName });
         preview.rowActions[idx] = 'duplicate';
+        preview.willBeHiddenFromTech![idx] = false;
         preparedItems.push({
           idx, cleanLuc, cleanContrato, cleanName, normLuc, normContrato, normName, isDuplicate: true
         });
@@ -1141,12 +1585,12 @@ export class StoreService {
       });
     });
 
-    // Pré-calcula quais lojas ativas já existentes pertencem ao lote (evita que eventos simultâneos no mesmo LUC se substituam)
+    // Pré-calcula quais lojas ativas DESTA UTILIDADE já existentes pertencem ao lote (evita que eventos simultâneos no mesmo LUC se substituam)
     const matchedActiveIdsInBatch = new Set<string>();
     for (const p of preparedItems) {
       if (p.isDuplicate) continue;
       const activeMatch = list.find(s =>
-        s.active !== false &&
+        isActiveInThisUtility(s) &&
         !matchedActiveIdsInBatch.has(s.id) &&
         normalizeLuc(s.luc) === p.normLuc &&
         this.isSameStoreIdentity(s, p.normContrato, p.normName)
@@ -1157,37 +1601,27 @@ export class StoreService {
     }
 
     const findDisplacedActiveIndexForUtility = (normLuc: string): number => {
-      // 1. Prioriza loja ativa desta utilidade que estava na última lista mensal de `type`
-      if (latestPriorListIds !== null) {
-        const idxInPrior = list.findIndex(s =>
-          s.active !== false &&
-          usesThisUtil(s) &&
-          latestPriorListIds!.has(s.id) &&
-          !matchedActiveIdsInBatch.has(s.id) &&
-          !processedStoreIds.has(s.id) &&
-          normalizeLuc(s.luc) === normLuc
-        );
-        if (idxInPrior > -1) return idxInPrior;
-      }
-
-      // 2. Fallback: loja ativa desta utilidade (nunca mexe em lojas exclusivas de outra utilidade!)
       return list.findIndex(s =>
-        s.active !== false &&
-        usesThisUtil(s) &&
-        (latestPriorListIds === null || !usesOtherUtil(s)) &&
+        isActiveInThisUtility(s) &&
         !matchedActiveIdsInBatch.has(s.id) &&
         !processedStoreIds.has(s.id) &&
         normalizeLuc(s.luc) === normLuc
       );
     };
 
+    const getExplicitUtilityHidden = (s: Store): boolean | undefined => {
+      if (type === 'luz') return s.hiddenFromTechLuz;
+      if (type === 'agua') return s.hiddenFromTechAgua;
+      return s.hiddenFromTechGas;
+    };
+
     for (const p of preparedItems) {
       if (p.isDuplicate) continue;
       const rowPayload = { luc: p.cleanLuc, contrato: p.cleanContrato, name: p.cleanName };
 
-      // 1. Procura loja ativa existente compatível (mesmo LUC + mesmo contrato ou mesmo lojista)
+      // 1. Procura loja ativa existente DESTA MESMA UTILIDADE compatível (mesmo LUC + mesmo contrato ou mesmo lojista)
       const existingActiveIndex = list.findIndex(s =>
-        s.active !== false &&
+        isActiveInThisUtility(s) &&
         !processedStoreIds.has(s.id) &&
         normalizeLuc(s.luc) === p.normLuc &&
         this.isSameStoreIdentity(s, p.normContrato, p.normName)
@@ -1195,12 +1629,23 @@ export class StoreService {
 
       if (existingActiveIndex > -1) {
         const existingStore = list[existingActiveIndex];
-        const updatedStore: Store = { ...existingStore };
-        if (p.cleanName) updatedStore.name = p.cleanName;
-        if (p.cleanContrato) updatedStore.contrato = p.cleanContrato;
+        let updatedStore: Store = { ...existingStore };
+        if (!usesOtherUtil(existingStore)) {
+          if (p.cleanName) updatedStore.name = p.cleanName;
+          if (p.cleanContrato) updatedStore.contrato = p.cleanContrato;
+        } else {
+          if (!updatedStore.contrato && p.cleanContrato) updatedStore.contrato = p.cleanContrato;
+        }
         if (type === 'luz') updatedStore.usesLuz = true;
         if (type === 'agua') updatedStore.usesAgua = true;
         if (type === 'gas') updatedStore.usesGas = true;
+
+        const explicitState = getExplicitUtilityHidden(existingStore);
+        if (explicitState === undefined && existingStore.hiddenFromTech === undefined) {
+          if (this.shouldInheritHiddenFromTech(type, p.cleanLuc, p.cleanContrato, list)) {
+            updatedStore = setStoreHiddenForUtility(updatedStore, true, type);
+          }
+        }
 
         list[existingActiveIndex] = updatedStore;
         processedStoreIds.add(updatedStore.id);
@@ -1208,6 +1653,7 @@ export class StoreService {
         result.maintainedCount++;
         preview.maintained.push(rowPayload);
         preview.rowActions[p.idx] = 'maintained';
+        preview.willBeHiddenFromTech![p.idx] = isStoreHiddenFromTech(updatedStore, type);
 
         // Unifica apenas clones duplicados idênticos exclusivos desta utilidade no mesmo LUC
         for (let k = 0; k < list.length; k++) {
@@ -1232,9 +1678,9 @@ export class StoreService {
         continue;
       }
 
-      // 2. Procura loja inativa existente com mesmo LUC + mesma identidade (evita criar clones no efeito gangorra)
+      // 2. Procura loja inativa/ausente DESTA MESMA UTILIDADE com mesmo LUC + mesma identidade
       const existingInactiveIndex = list.findIndex(s =>
-        s.active === false &&
+        wasPreviouslyInThisUtility(s) &&
         !processedStoreIds.has(s.id) &&
         normalizeLuc(s.luc) === p.normLuc &&
         this.isSameStoreIdentity(s, p.normContrato, p.normName)
@@ -1246,18 +1692,29 @@ export class StoreService {
       if (existingInactiveIndex > -1) {
         const prevInactive = list[existingInactiveIndex];
         const displacedStore = displacedActiveIndex > -1 ? list[displacedActiveIndex] : null;
+        const explicitPrev = getExplicitUtilityHidden(prevInactive);
+        const shouldInheritFromMemory = this.shouldInheritHiddenFromTech(type, p.cleanLuc, p.cleanContrato, list);
 
-        const reactivatedStore: Store = {
+        const inheritedHiddenInThisUtil =
+          explicitPrev === false && !shouldInheritFromMemory
+            ? false
+            : (isStoreHiddenFromTech(prevInactive, type) ||
+               (displacedStore ? isStoreHiddenFromTech(displacedStore, type) : false) ||
+               shouldInheritFromMemory);
+        let reactivatedStore: Store = {
           ...prevInactive,
           luc: p.cleanLuc,
           active: true,
-          name: p.cleanName || prevInactive.name,
-          contrato: p.cleanContrato || prevInactive.contrato,
+          name: usesOtherUtil(prevInactive) ? prevInactive.name : (p.cleanName || prevInactive.name),
+          contrato: usesOtherUtil(prevInactive) ? (prevInactive.contrato || p.cleanContrato) : (p.cleanContrato || prevInactive.contrato),
           deactivatedAt: undefined,
           deactivationReason: undefined,
-          routeOrder: prevInactive.routeOrder ?? displacedStore?.routeOrder,
-          hiddenFromTech: prevInactive.hiddenFromTech ?? displacedStore?.hiddenFromTech
+          routeOrder: prevInactive.routeOrder ?? displacedStore?.routeOrder
         };
+        reactivatedStore = setStoreHiddenForUtility(reactivatedStore, inheritedHiddenInThisUtil, type);
+        if (prevInactive.hiddenFromTech && !usesOtherUtil(prevInactive) && inheritedHiddenInThisUtil) {
+          reactivatedStore.hiddenFromTech = true;
+        }
         // Habilita APENAS a utilidade que está sendo importada (independência entre Água, Gás e Luz)
         if (type === 'luz') reactivatedStore.usesLuz = true;
         if (type === 'agua') reactivatedStore.usesAgua = true;
@@ -1266,6 +1723,7 @@ export class StoreService {
         list[existingInactiveIndex] = reactivatedStore;
         processedStoreIds.add(reactivatedStore.id);
         monthStoreIds.push(reactivatedStore.id);
+        preview.willBeHiddenFromTech![p.idx] = isStoreHiddenFromTech(reactivatedStore, type);
 
         if (displacedStore && displacedActiveIndex > -1) {
           // Só inativa globalmente se a loja antiga NÃO participar de outras utilidades e não estiver em mês futuro
@@ -1301,7 +1759,7 @@ export class StoreService {
         continue;
       }
 
-      // 3. Não há loja ativa nem inativa compatível -> Substituição nesta utilidade OU Nova loja
+      // 3. Não existia nesta utilidade -> Substituição nesta utilidade OU Nova loja nesta utilidade
       if (displacedActiveIndex > -1) {
         const existingStore = list[displacedActiveIndex];
         // Independência estrita: se a loja antiga ainda participa de outras utilidades (Luz/Água/Gás),
@@ -1315,23 +1773,27 @@ export class StoreService {
           };
         }
 
+        const wasOldHiddenInThisUtil =
+          isStoreHiddenFromTech(existingStore, type) ||
+          this.shouldInheritHiddenFromTech(type, p.cleanLuc, p.cleanContrato, list);
         // Nova loja nasce habilitada APENAS na utilidade atual (não contamina Luz/Água/Gás)
-        const newStore: Store = {
+        let newStore: Store = {
           id: generateUUID(),
           luc: p.cleanLuc,
           contrato: p.cleanContrato,
           name: p.cleanName,
           routeOrder: existingStore.routeOrder,
-          hiddenFromTech: existingStore.hiddenFromTech,
           active: true,
           usesLuz: type === 'luz',
           usesAgua: type === 'agua',
           usesGas: type === 'gas',
           _offlineCreated: true as any
         };
+        newStore = setStoreHiddenForUtility(newStore, wasOldHiddenInThisUtil, type);
         list.push(newStore);
         processedStoreIds.add(newStore.id);
         monthStoreIds.push(newStore.id);
+        preview.willBeHiddenFromTech![p.idx] = isStoreHiddenFromTech(newStore, type);
 
         result.replacements.push({
           luc: p.cleanLuc,
@@ -1348,38 +1810,66 @@ export class StoreService {
         });
         preview.rowActions[p.idx] = 'replacement';
       } else {
-        const wasLucHidden = list.some(s => normalizeLuc(s.luc) === p.normLuc && s.hiddenFromTech === true);
-        const newStore: Store = {
-          id: generateUUID(),
-          luc: p.cleanLuc,
-          contrato: p.cleanContrato,
-          name: p.cleanName,
-          active: true,
-          usesLuz: type === 'luz',
-          usesAgua: type === 'agua',
-          usesGas: type === 'gas',
-          hiddenFromTech: wasLucHidden ? true : undefined,
-          _offlineCreated: true as any
-        };
-        list.push(newStore);
-        processedStoreIds.add(newStore.id);
-        monthStoreIds.push(newStore.id);
+        // Nova loja para esta utilidade! Se já houver registro idêntico ativo em outra utilidade,
+        // habilita a flag desta utilidade sem duplicar o ID no relatório, mas contabiliza 100% como NOVA nesta utilidade.
+        const crossUtilityIdx = list.findIndex(s =>
+          s.active !== false &&
+          !isActiveInThisUtility(s) &&
+          !processedStoreIds.has(s.id) &&
+          normalizeLuc(s.luc) === p.normLuc &&
+          this.isSameStoreIdentity(s, p.normContrato, p.normName)
+        );
+
+        const inheritHidden = this.shouldInheritHiddenFromTech(type, p.cleanLuc, p.cleanContrato, list);
+
+        if (crossUtilityIdx > -1) {
+          const crossStore = list[crossUtilityIdx];
+          let linkedStore: Store = { ...crossStore };
+          if (!linkedStore.contrato && p.cleanContrato) linkedStore.contrato = p.cleanContrato;
+          if (type === 'luz') linkedStore.usesLuz = true;
+          if (type === 'agua') linkedStore.usesAgua = true;
+          if (type === 'gas') linkedStore.usesGas = true;
+          linkedStore = setStoreHiddenForUtility(linkedStore, inheritHidden, type);
+
+          list[crossUtilityIdx] = linkedStore;
+          processedStoreIds.add(linkedStore.id);
+          monthStoreIds.push(linkedStore.id);
+        } else {
+          let newStore: Store = {
+            id: generateUUID(),
+            luc: p.cleanLuc,
+            contrato: p.cleanContrato,
+            name: p.cleanName,
+            active: true,
+            usesLuz: type === 'luz',
+            usesAgua: type === 'agua',
+            usesGas: type === 'gas',
+            _offlineCreated: true as any
+          };
+          newStore = setStoreHiddenForUtility(newStore, inheritHidden, type);
+          if (inheritHidden) {
+            // Preserva compatibilidade com leitores legados quando exclusiva desta utilidade
+            if (list.some(s => usesThisUtil(s) && normalizeLuc(s.luc) === p.normLuc && s.hiddenFromTech === true)) {
+              newStore.hiddenFromTech = true;
+            }
+          }
+          list.push(newStore);
+          processedStoreIds.add(newStore.id);
+          monthStoreIds.push(newStore.id);
+        }
+
         result.newCount++;
         preview.brandNew.push(rowPayload);
         preview.rowActions[p.idx] = 'new';
+        preview.willBeHiddenFromTech![p.idx] = inheritHidden;
       }
     }
 
     // 4. Lojas ausentes na planilha deste mês (isoladas estritamente na utilidade `type` e protegendo meses futuros)
     if (inactivateMissing) {
       list = list.map(store => {
-        if (store.active !== false && usesThisUtil(store) && !processedStoreIds.has(store.id)) {
+        if (isActiveInThisUtility(store) && !processedStoreIds.has(store.id)) {
           const otherActive = usesOtherUtil(store);
-
-          // Se a loja pertence a outras utilidades e já NÃO estava na última lista desta utilidade, ignora
-          if (otherActive && latestPriorListIds !== null && !latestPriorListIds.has(store.id)) {
-            return store;
-          }
 
           result.inactivatedMissing.push({
             luc: store.luc,
@@ -1456,6 +1946,9 @@ export class StoreService {
 
     this.storesSignal.set(plan.nextList);
     this.persistStores(plan.nextList, !deferCloudSync);
+    if (!deferCloudSync && plan.preview.willBeHiddenFromTech?.some(Boolean)) {
+      this.syncHiddenFromTechConfig(plan.nextList);
+    }
 
     // Atualiza EXCLUSIVAMENTE a lista mensal da utilidade `type` no mês `referenceMonth`
     this.monthlyStoreListsSignal.update(current => {
@@ -1546,10 +2039,10 @@ export class StoreService {
       });
 
       // 1. Exclui individualmente no IndexedDB
-      await this.indexedDb.deleteStore(id);
+      await this.indexedDb?.deleteStore?.(id);
 
       // 2. Exclui permanentemente no Supabase PostgreSQL e atualiza listas mensais na nuvem
-      await this.supabase.deleteStore(id);
+      await this.supabase?.deleteStore?.(id);
       if (typeof this.supabase?.syncMonthlyStoreLists === 'function') {
         await this.supabase.syncMonthlyStoreLists(nextLists);
       }
@@ -1566,6 +2059,9 @@ export class StoreService {
         return {
           ...s,
           ...updatedStore,
+          hiddenFromTechLuz: updatedStore.hiddenFromTechLuz !== undefined ? updatedStore.hiddenFromTechLuz : s.hiddenFromTechLuz,
+          hiddenFromTechAgua: updatedStore.hiddenFromTechAgua !== undefined ? updatedStore.hiddenFromTechAgua : s.hiddenFromTechAgua,
+          hiddenFromTechGas: updatedStore.hiddenFromTechGas !== undefined ? updatedStore.hiddenFromTechGas : s.hiddenFromTechGas,
           hiddenFromTech: updatedStore.hiddenFromTech !== undefined ? updatedStore.hiddenFromTech : s.hiddenFromTech,
           meterNumber: updatedStore.meterNumber !== undefined ? updatedStore.meterNumber : s.meterNumber
         };

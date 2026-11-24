@@ -7,7 +7,7 @@ import {
 } from '../models';
 import { BillTableRow } from '../components/bill-subcomponents.types';
 import { ApportionmentEngineService, parsePtBrNumber } from './apportionment-engine.service';
-import { normalizeContract, normalizeLuc, normalizeStoreName } from './store.service';
+import { isStoreHiddenFromTech, normalizeContract, normalizeLuc, normalizeStoreName } from './store.service';
 import {
   AnomalyType,
   evaluateReadingAnomaly,
@@ -363,7 +363,7 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
         cost,
         originalCost: rawCost,
         excludedFromBill,
-        hiddenFromTech: !!store.hiddenFromTech,
+        hiddenFromTech: isStoreHiddenFromTech(store, type),
         prevReading,
         prevConsumption,
         prevCost,

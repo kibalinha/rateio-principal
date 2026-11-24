@@ -841,6 +841,63 @@ export class StoreReportComponent {
   selectedUtility = signal<UtilityType>('luz');
   startPeriod = signal<string>('');
   endPeriod = signal<string>('');
+  private userCustomizedPeriod = false;
+
+  private resolveStoreReadingForMonth(
+    utility: UtilityType,
+    period: string,
+    store: Store,
+    allData: Record<string, any>,
+    monthlyLists: Record<string, string[]>,
+    hasAnyMonthlyListsForType: boolean,
+    allStores: Store[]
+  ): any | undefined {
+    const key = `${utility}_${period}`;
+    if (hasAnyMonthlyListsForType) {
+      const monthIds = monthlyLists[key];
+      if (!Array.isArray(monthIds) || monthIds.length === 0) {
+        return undefined;
+      }
+      if (!monthIds.includes(store.id)) {
+        return undefined;
+      }
+    }
+
+    const bill = allData[key];
+    if (!bill || !bill.readings) return undefined;
+
+    let r: any = bill.readings[store.id];
+    if (r === undefined && !hasAnyMonthlyListsForType && (store.luc || store.contrato || store.name)) {
+      const normLuc = store.luc ? normalizeLuc(store.luc) : '';
+      const normContrato = store.contrato ? normalizeContract(store.contrato) : '';
+      const normName = store.name ? normalizeStoreName(store.name) : '';
+      const matchStore = allStores.find(s => s.id !== store.id && bill.readings[s.id] !== undefined && (
+        (normLuc && normContrato && s.luc && s.contrato && normalizeLuc(s.luc) === normLuc && normalizeContract(s.contrato) === normContrato) ||
+        (normContrato && s.contrato && normalizeContract(s.contrato) === normContrato) ||
+        (normLuc && normName && s.luc && s.name && normalizeLuc(s.luc) === normLuc && normalizeStoreName(s.name) === normName)
+      ));
+      if (matchStore) {
+        r = bill.readings[matchStore.id];
+      }
+    }
+
+    if (r === undefined || r === null) return undefined;
+    if (typeof r === 'number') {
+      return r > 0 ? r : undefined;
+    }
+    if (typeof r === 'object') {
+      const hasRecordedActivity =
+        Number(r.reading) > 0 ||
+        Number(r.calculatedConsumption ?? r.consumption) > 0 ||
+        Number(r.cost) > 0 ||
+        (r.virtual !== undefined && r.virtual !== null) ||
+        Boolean(r.isJustified) ||
+        Boolean(r.hasPhoto) ||
+        Boolean(r.note && String(r.note).trim().length > 0);
+      return hasRecordedActivity ? r : undefined;
+    }
+    return undefined;
+  }
 
   // Export loading states
   isExportingPdf = signal<boolean>(false);
@@ -863,6 +920,9 @@ export class StoreReportComponent {
   storeAlertsMap = computed<Record<string, StoreAlertInfo>>(() => {
     const allData = this.historyService.getAllData();
     const utility = this.selectedUtility();
+    const monthlyLists = this.storeService.monthlyStoreLists();
+    const prefix = `${utility}_`;
+    const hasAnyMonthlyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(prefix));
     const allPeriods = this.availablePeriodsList();
     const stores = this.storeService.stores();
 
@@ -873,30 +933,11 @@ export class StoreReportComponent {
     const map: Record<string, StoreAlertInfo> = {};
 
     for (const store of stores) {
-      // 1. Helper to extract store consumption in any given month
+      // 1. Helper to extract store consumption in any given month (estritamente isolado por utilidade e lista mensal)
       const getStoreConsumption = (p: string): number | null => {
-        const bill = allData[`${utility}_${p}`];
-        if (!bill || !bill.readings) return null;
-        let r: any = bill.readings[store.id];
-        if (r === undefined && (store.luc || store.contrato || store.name)) {
-          const normLuc = store.luc ? normalizeLuc(store.luc) : '';
-          const normContrato = store.contrato ? normalizeContract(store.contrato) : '';
-          const normName = store.name ? normalizeStoreName(store.name) : '';
-          const matchStore = stores.find(s => s.id !== store.id && bill.readings[s.id] !== undefined && (
-            (normLuc && s.luc && normalizeLuc(s.luc) === normLuc) ||
-            (normContrato && s.contrato && normalizeContract(s.contrato) === normContrato) ||
-            (normName && s.name && normalizeStoreName(s.name) === normName)
-          ));
-          if (matchStore) {
-            r = bill.readings[matchStore.id];
-          } else {
-            r = Object.values(bill.readings).find((rd: any) => rd && typeof rd === 'object' && (
-              (normLuc && rd.luc && normalizeLuc(rd.luc) === normLuc) ||
-              (normContrato && rd.contrato && normalizeContract(rd.contrato) === normContrato) ||
-              (normName && rd.storeName && normalizeStoreName(rd.storeName) === normName)
-            ));
-          }
-        }
+        const r = this.resolveStoreReadingForMonth(
+          utility, p, store, allData, monthlyLists, hasAnyMonthlyListsForType, stores
+        );
         if (r === undefined) return null;
         if (typeof r === 'object' && r !== null) {
           return r.calculatedConsumption ?? r.consumption ?? 0;
@@ -1110,28 +1151,38 @@ export class StoreReportComponent {
     return list.findIndex(s => s.id === currentId);
   });
 
-  // Auto-populated periods derived from history as well as mock buffer
+  // Períodos disponíveis derivados estritamente da utilidade selecionada e de meses com lista cadastrada
   availablePeriodsList = computed(() => {
     const allData = this.historyService.getAllData();
+    const utility = this.selectedUtility();
+    const monthlyLists = this.storeService.monthlyStoreLists();
+    const prefix = `${utility}_`;
+    const hasAnyMonthlyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(prefix));
     const monthSet = new Set<string>();
 
-    // Scan keys (format e.g.: "luz_2026-02")
-    Object.keys(allData).forEach(key => {
-      const parts = key.split('_');
-      if (parts.length === 2 && parts[1].length === 7) {
-        monthSet.add(parts[1]);
+    if (hasAnyMonthlyListsForType) {
+      for (const [key, ids] of Object.entries(monthlyLists)) {
+        if (!key.startsWith(prefix) || !Array.isArray(ids) || ids.length === 0) continue;
+        const m = key.substring(prefix.length);
+        if (/^\d{4}-\d{2}$/.test(m)) {
+          monthSet.add(m);
+        }
       }
-    });
+    } else {
+      Object.keys(allData).forEach(key => {
+        if (!key.startsWith(prefix)) return;
+        const m = key.substring(prefix.length);
+        if (/^\d{4}-\d{2}$/.test(m)) {
+          monthSet.add(m);
+        }
+      });
+    }
 
-    // If empty, generate the 12 most recent months up to current system date to avoid empty lists
-    if (monthSet.size < 6) {
+    if (monthSet.size === 0) {
       const now = new Date();
-      for (let i = 11; i >= 0; i--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const yyyy = d.getFullYear();
-        const mm = (d.getMonth() + 1).toString().padStart(2, '0');
-        monthSet.add(`${yyyy}-${mm}`);
-      }
+      const yyyy = now.getFullYear();
+      const mm = (now.getMonth() + 1).toString().padStart(2, '0');
+      monthSet.add(`${yyyy}-${mm}`);
     }
 
     return Array.from(monthSet).sort();
@@ -1162,13 +1213,20 @@ export class StoreReportComponent {
     if (!start || !end) return [];
 
     const allData = this.historyService.getAllData();
+    const monthlyLists = this.storeService.monthlyStoreLists();
+    const prefix = `${type}_`;
+    const hasAnyMonthlyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(prefix));
+    const allStores = this.storeService.stores();
     const periodsInRange = this.availablePeriodsList().filter(p => p >= start && p <= end);
 
     const rawList = periodsInRange.map(period => {
       const key = `${type}_${period}`;
       const bill = allData[key];
+      const r = this.resolveStoreReadingForMonth(
+        type, period, store, allData, monthlyLists, hasAnyMonthlyListsForType, allStores
+      );
 
-      if (!bill) {
+      if (!bill || r === undefined) {
         return {
           key: period,
           monthLabel: this.formatMonthLabel(period),
@@ -1198,39 +1256,16 @@ export class StoreReportComponent {
 
       // 4. Store specific consumption
       let storeConsumption = 0;
-      let r: any = bill.readings ? bill.readings[store.id] : undefined;
-      if (r === undefined && (store.luc || store.contrato || store.name) && bill.readings) {
-        const normLuc = store.luc ? normalizeLuc(store.luc) : '';
-        const normContrato = store.contrato ? normalizeContract(store.contrato) : '';
-        const normName = store.name ? normalizeStoreName(store.name) : '';
-        const allStores = this.storeService.stores();
-        const matchStore = allStores.find(s => s.id !== store.id && bill.readings[s.id] !== undefined && (
-          (normLuc && s.luc && normalizeLuc(s.luc) === normLuc) ||
-          (normContrato && s.contrato && normalizeContract(s.contrato) === normContrato) ||
-          (normName && s.name && normalizeStoreName(s.name) === normName)
-        ));
-        if (matchStore) {
-          r = bill.readings[matchStore.id];
-        } else {
-          r = Object.values(bill.readings).find((rd: any) => rd && typeof rd === 'object' && (
-            (normLuc && rd.luc && normalizeLuc(rd.luc) === normLuc) ||
-            (normContrato && rd.contrato && normalizeContract(rd.contrato) === normContrato) ||
-            (normName && rd.storeName && normalizeStoreName(rd.storeName) === normName)
-          ));
-        }
-      }
-      if (r) {
-        if (typeof r === 'object') {
-          storeConsumption = r.calculatedConsumption ?? r.consumption ?? 0;
-        } else if (typeof r === 'number') {
-          storeConsumption = r;
-        }
+      if (typeof r === 'object') {
+        storeConsumption = r.calculatedConsumption ?? r.consumption ?? 0;
+      } else if (typeof r === 'number') {
+        storeConsumption = r;
       }
 
       let storeCost = 0;
-      if (r && typeof r === 'object' && r.excludedFromBill) {
+      if (typeof r === 'object' && r.excludedFromBill) {
         storeCost = 0;
-      } else if (r && typeof r === 'object' && r.cost !== undefined && r.cost !== null && !isNaN(Number(r.cost))) {
+      } else if (typeof r === 'object' && r.cost !== undefined && r.cost !== null && !isNaN(Number(r.cost))) {
         storeCost = Number(r.cost);
       } else {
         storeCost = storeConsumption * unitPrice;
@@ -1246,7 +1281,7 @@ export class StoreReportComponent {
         unitPrice,
         totalBill,
         pctBill,
-        hasData: r !== undefined,
+        hasData: true,
         photo: this.reportPhotos()[period] || null
       };
     }).filter(d => d.hasData);
@@ -1399,18 +1434,26 @@ export class StoreReportComponent {
       }
     });
 
-    // Preset period choices
+    // Preset period choices (atualiza automaticamente ao carregar do Supabase ou trocar de utilidade se não customizado)
     effect(() => {
       const periods = this.availablePeriodsList();
       if (periods.length > 0) {
         untracked(() => {
-          if (!this.startPeriod()) {
-            // 6 months ago or the first one
-            const initialIdx = Math.max(0, periods.length - 6);
+          const curStart = this.startPeriod();
+          const curEnd = this.endPeriod();
+          const first = periods[0];
+          const last = periods[periods.length - 1];
+
+          if (!this.userCustomizedPeriod || !curStart || !curEnd) {
+            const initialIdx = Math.max(0, periods.length - 12);
             this.startPeriod.set(periods[initialIdx]);
-          }
-          if (!this.endPeriod()) {
-            this.endPeriod.set(periods[periods.length - 1]);
+            this.endPeriod.set(last);
+          } else {
+            // Se trocou de utilidade e a janela anterior ficou completamente fora dos meses desta utilidade, ajusta
+            if (curStart > last || curEnd < first) {
+              this.startPeriod.set(first);
+              this.endPeriod.set(last);
+            }
           }
         });
       }
@@ -1558,6 +1601,7 @@ export class StoreReportComponent {
   }
 
   setStartPeriod(period: string) {
+    this.userCustomizedPeriod = true;
     this.startPeriod.set(period);
     // If end period is before new start period, push it forward
     if (this.endPeriod() < period) {
@@ -1567,6 +1611,7 @@ export class StoreReportComponent {
   }
 
   setEndPeriod(period: string) {
+    this.userCustomizedPeriod = true;
     this.endPeriod.set(period);
     this.checkCurrentStoreAfterFilterChange();
   }

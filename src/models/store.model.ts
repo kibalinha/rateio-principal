@@ -16,7 +16,11 @@ export interface Store {
   usesAgua: boolean;
   usesGas: boolean;
 
-  // Visibilidade em Campo (Oculta apenas para o perfil Técnico TEC; permanece ativa no rateio/SAP para ADM)
+  // Visibilidade em Campo por Utilidade (Oculta apenas para o perfil Técnico TEC na utilidade correspondente; permanece ativa no rateio/SAP para ADM)
+  hiddenFromTechLuz?: boolean;
+  hiddenFromTechAgua?: boolean;
+  hiddenFromTechGas?: boolean;
+  /** Flag legada global (mantida apenas para retrocompatibilidade com registros anteriores à separação por utilidade) */
   hiddenFromTech?: boolean;
 
   // Controle de sincronização offline
@@ -42,6 +46,8 @@ export interface MonthlyImportPreview {
   duplicateRows: ParsedStoreRow[];
   missingStores: { store: Store; willInactivateGlobally: boolean; protectedByFutureMonth: boolean }[];
   rowActions: MonthlyImportRowAction[];
+  /** Indica, por linha da planilha, se a loja manterá/herdará automaticamente o status "Só ADM" na utilidade importada */
+  willBeHiddenFromTech?: boolean[];
 }
 
 export interface ParsedStoreRow {

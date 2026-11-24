@@ -2,7 +2,7 @@ import { Component, inject, signal, computed, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import * as XLSX from 'xlsx';
-import { StoreService, isStoreActiveInMonth } from '../services/store.service';
+import { StoreService, isStoreActiveInMonth, isStoreHiddenFromTech } from '../services/store.service';
 import { AuthService } from '../services/auth.service';
 import { IndexedDbService } from '../services/indexed-db.service';
 import { HistoryService } from '../services/history.service';
@@ -164,16 +164,16 @@ import {
         @if (authService.canManageStores() && searchTerm().trim() && filteredStores().length > 0) {
           <div class="mb-4 p-3 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/70 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs animate-fade-in">
             <span class="text-purple-900 dark:text-purple-200 font-medium">
-              <strong>{{ filteredStores().length }}</strong> loja(s) encontrada(s) para "{{ searchTerm() }}". Deseja ocultar do Técnico em Campo (mantendo no SAP/ADM)?
+              <strong>{{ filteredStores().length }}</strong> loja(s) encontrada(s) para "{{ searchTerm() }}". Deseja ocultar do Técnico em Campo apenas em <strong>{{ getTabName() }}</strong> (mantendo no SAP/ADM)?
             </span>
             <div class="flex items-center gap-2">
               <button type="button" (click)="setFilteredHiddenFromTech(true)"
                 class="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold transition-colors cursor-pointer shadow-xs">
-                🙈 Ocultar {{ filteredStores().length }} do Técnico
+                🙈 Só ADM em {{ getTabName() }} ({{ filteredStores().length }})
               </button>
               <button type="button" (click)="setFilteredHiddenFromTech(false)"
                 class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-purple-800 dark:text-purple-200 border border-purple-300 dark:border-purple-700 font-bold transition-colors cursor-pointer">
-                👁️ Mostrar para o Técnico
+                👁️ Téc. em {{ getTabName() }}
               </button>
             </div>
           </div>
@@ -602,6 +602,12 @@ import {
                       </div>
                     }
 
+                    @if (importHiddenInheritCount() > 0) {
+                      <div class="p-2 bg-purple-50 rounded-lg border border-purple-200 text-purple-800 text-[11px]">
+                        🙈 <strong>{{ importHiddenInheritCount() }} loja(s)</strong> manterão/herdarão automaticamente o status <strong>Só ADM</strong> em {{ getTabName() }}.
+                      </div>
+                    }
+
                     <!-- Table Preview -->
                     <div class="rounded border border-slate-200 overflow-hidden">
                       <table class="w-full text-left border-collapse text-xs">
@@ -616,10 +622,16 @@ import {
                         <tbody class="divide-y divide-slate-100">
                           @for (item of parsedImportData(); track $index) {
                             @let action = importAnalysis().rowActions[$index];
+                            @let willBeHidden = importAnalysis().willBeHiddenFromTech?.[$index];
                             <tr class="hover:bg-slate-50" [class.bg-amber-50]="action === 'replacement'">
                               <td class="p-2 font-mono font-bold text-slate-700">{{ item.luc }}</td>
                               <td class="p-2 font-mono text-slate-600">{{ item.contrato || '-' }}</td>
-                              <td class="p-2 text-slate-800 font-medium">{{ item.name }}</td>
+                              <td class="p-2 text-slate-800 font-medium">
+                                <span>{{ item.name }}</span>
+                                @if (willBeHidden && action !== 'duplicate') {
+                                  <span class="ml-1.5 inline-flex items-center text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-bold" title="Herdará automaticamente o status Só ADM nesta utilidade">🙈 Só ADM</span>
+                                }
+                              </td>
                               <td class="p-2 text-right">
                                 @if (action === 'replacement') {
                                   <span class="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">Substitui</span>
@@ -700,8 +712,8 @@ import {
                   <td class="p-3.5">
                     <div class="font-medium flex items-center gap-2 flex-wrap" [class.text-slate-800]="isStoreActiveInSelectedMonth(store)" [class.dark:text-slate-100]="isStoreActiveInSelectedMonth(store)" [class.text-slate-400]="!isStoreActiveInSelectedMonth(store)" [class.dark:text-slate-500]="!isStoreActiveInSelectedMonth(store)">
                       <span>{{ store.name }}</span>
-                      @if (store.hiddenFromTech) {
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 dark:bg-purple-950/70 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800" title="Oculta para o Técnico em Campo — mantida no rateio e SAP para ADM">
+                      @if (isHiddenForActiveTab(store)) {
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 dark:bg-purple-950/70 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800" title="Oculta para o Técnico em Campo apenas em {{ getTabName() }} — mantida no rateio e SAP para ADM">
                           🙈 Só ADM
                         </span>
                       }
@@ -746,12 +758,12 @@ import {
                     <td class="p-3.5 pr-4 text-right">
                       <div class="flex justify-end items-center gap-1.5 flex-wrap">
                         <button (click)="toggleHideFromTech(store)"
-                          [title]="store.hiddenFromTech ? 'Oculta para o Técnico em Campo (ativa no SAP/ADM). Clique para mostrar novamente ao técnico.' : 'Visível para o Técnico em Campo. Clique para ocultar do técnico sem excluir do rateio/SAP.'"
+                          [title]="isHiddenForActiveTab(store) ? 'Oculta para o Técnico em Campo em ' + getTabName() + ' (ativa no SAP/ADM). Clique para mostrar ao técnico em ' + getTabName() + '.' : 'Visível para o Técnico em Campo em ' + getTabName() + '. Clique para marcar Só ADM apenas em ' + getTabName() + '.'"
                           class="px-2 py-1 rounded-md transition-colors text-xs font-semibold border cursor-pointer"
-                          [class]="store.hiddenFromTech
+                          [class]="isHiddenForActiveTab(store)
                             ? 'bg-purple-100 dark:bg-purple-950/70 text-purple-800 dark:text-purple-200 border-purple-300 dark:border-purple-700 hover:bg-purple-200 dark:hover:bg-purple-900/70'
                             : 'text-slate-600 dark:text-slate-300 hover:text-purple-700 hover:bg-purple-50 dark:hover:bg-purple-950/30 border-slate-200 dark:border-slate-700'">
-                          {{ store.hiddenFromTech ? '🙈 Só ADM' : '👁️ Téc.' }}
+                          {{ isHiddenForActiveTab(store) ? '🙈 Só ADM' : '👁️ Téc.' }}
                         </button>
 
                         <button (click)="editStore(store)" class="px-2.5 py-1 text-slate-600 dark:text-slate-300 hover:text-accent hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors text-xs font-semibold border border-slate-200 dark:border-slate-700">
@@ -1091,18 +1103,25 @@ export class StoreManagerComponent {
     this.indexedDb.showToast(`🗑️ Catálogo Geral e listas mensais zerados com sucesso!`);
   }
 
+  isHiddenForActiveTab(store: Store): boolean {
+    return isStoreHiddenFromTech(store, this.activeTab());
+  }
+
   hiddenFromTechCount = computed(() => {
-    return this.allTabStores().filter(s => s.hiddenFromTech === true).length;
+    const tab = this.activeTab();
+    return this.allTabStores().filter(s => isStoreHiddenFromTech(s, tab)).length;
   });
 
   toggleHideFromTech(store: Store) {
     if (!this.authService.canManageStores()) return;
-    const willHide = !store.hiddenFromTech;
-    this.storeService.toggleHiddenFromTech(store.id);
+    const tab = this.activeTab();
+    const tabName = this.getTabName();
+    const willHide = !isStoreHiddenFromTech(store, tab);
+    this.storeService.toggleHiddenFromTech(store.id, tab);
     this.indexedDb.showToast(
       willHide
-        ? `🙈 ${store.luc} - ${store.name} ocultada para o Técnico (mantida no SAP/ADM)`
-        : `👁️ ${store.luc} - ${store.name} visível novamente para o Técnico`
+        ? `🙈 ${store.luc} - ${store.name} marcada como Só ADM em ${tabName} (demais utilidades não afetadas)`
+        : `👁️ ${store.luc} - ${store.name} visível novamente para o Técnico em ${tabName}`
     );
   }
 
@@ -1110,11 +1129,13 @@ export class StoreManagerComponent {
     if (!this.authService.canManageStores()) return;
     const targets = this.filteredStores();
     if (targets.length === 0) return;
-    this.storeService.setHiddenFromTechBatch(targets.map(s => s.id), hidden);
+    const tab = this.activeTab();
+    const tabName = this.getTabName();
+    this.storeService.setHiddenFromTechBatch(targets.map(s => s.id), hidden, tab);
     this.indexedDb.showToast(
       hidden
-        ? `🙈 ${targets.length} loja(s) ocultada(s) para o Técnico em Campo (mantidas no SAP/ADM)`
-        : `👁️ ${targets.length} loja(s) exibida(s) novamente para o Técnico em Campo`
+        ? `🙈 ${targets.length} loja(s) marcada(s) como Só ADM em ${tabName} (demais utilidades não afetadas)`
+        : `👁️ ${targets.length} loja(s) exibida(s) novamente para o Técnico em ${tabName}`
     );
   }
 
@@ -1123,13 +1144,14 @@ export class StoreManagerComponent {
      const filter = this.statusFilter();
      const isMonthView = this.viewMode() === 'month';
      const m = this.consultationMonth();
+     const tab = this.activeTab();
 
      if (filter === 'active') {
        list = list.filter(s => isMonthView ? isStoreActiveInMonth(s, m, false) : s.active !== false);
      } else if (filter === 'inactive') {
        list = list.filter(s => isMonthView ? !isStoreActiveInMonth(s, m, false) : s.active === false);
      } else if (filter === 'hidden_tech') {
-       list = list.filter(s => s.hiddenFromTech === true);
+       list = list.filter(s => isStoreHiddenFromTech(s, tab));
      }
 
      const query = this.searchTerm().trim().toLowerCase();
@@ -1163,6 +1185,12 @@ export class StoreManagerComponent {
       this.importReferenceMonth(),
       this.inactivateMissing()
     );
+  });
+
+  importHiddenInheritCount = computed(() => {
+    const analysis = this.importAnalysis();
+    const flags = analysis.willBeHiddenFromTech || [];
+    return flags.filter((h, i) => h && analysis.rowActions[i] !== 'duplicate').length;
   });
 
   constructor() {
