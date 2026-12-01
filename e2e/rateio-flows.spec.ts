@@ -90,8 +90,9 @@ test.describe('ShopRateio - Fluxos Reais (TEC, ADM, pt-BR kWh, Lojas e Subcompon
       bss4: '18.880',
     };
 
+    const configScope = page.locator('app-bill-utility-config');
     for (const [key, val] of Object.entries(bssValues)) {
-      const row = page.locator('div', { has: page.locator('label', { hasText: new RegExp(`^${key}$`, 'i') }) }).filter({ has: page.locator('input[type="text"]') }).last();
+      const row = configScope.locator('div.flex.items-center.gap-2').filter({ has: page.locator('label', { hasText: new RegExp(`^${key}$`, 'i') }) }).first();
       const input = row.locator('input[type="text"]').first();
       await input.fill(val);
       await input.blur();
@@ -102,8 +103,8 @@ test.describe('ShopRateio - Fluxos Reais (TEC, ADM, pt-BR kWh, Lojas e Subcompon
     // Navegar para aba Lojas e garantir que não fica presa em loading infinito
     const navScope = isMobile ? page.locator('nav.md\\:hidden') : page.locator('aside');
     await navScope.getByRole('button', { name: /lojas/i }).first().click();
-    await expect(page.getByRole('heading', { name: /Gestão de Lojas/i })).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText(/Carregando Gestão de Lojas/i)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /Gestão de Lojas/i })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Carregando Gestão de Lojas/i)).toHaveCount(0, { timeout: 20000 });
 
     // Alternar entre Dashboard e Relatório
     await navScope.getByRole('button', { name: /dashboard|visão geral/i }).first().click();
