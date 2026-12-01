@@ -46,7 +46,7 @@ export function buildReadingContext(
 }
 
 /** Converte o contexto em um bloco de texto para o prompt. Retorna '' se não houver nada útil. */
-export function formatContextForPrompt(ctx?: OcrReadingContext | null): string {
+export function formatContextForPrompt(ctx?: OcrReadingContext | null, utilityType?: string): string {
   if (!ctx) return '';
   const lines: string[] = [];
 
@@ -55,10 +55,20 @@ export function formatContextForPrompt(ctx?: OcrReadingContext | null): string {
       `- Leitura do mês anterior deste medidor: ${ctx.previousReading} (${ctx.expectedIntDigits} dígitos inteiros). ` +
       `A leitura atual costuma ser maior ou igual a esse valor e ter o mesmo número de dígitos.`
     );
-    lines.push(
-      `- NÚMEROS VERMELHOS vs PONTO/VÍRGULA: Se o mostrador tiver dígitos vermelhos (frações decimais), descarte-os totalmente! ` +
-      `Porém, se houver ponto ou vírgula entre dígitos normais/pretos (ex: 456.567 ou 456,567), considere o valor inteiro completo (456567).`
-    );
+    if (utilityType === 'gas') {
+      lines.push(
+        `- NÚMEROS VERMELHOS / VÍRGULA EM GÁS: descarte-os totalmente! Todo dígito após a vírgula (,) ou dentro da área/moldura vermelha à direita (mesmo em rolete preto) é fração decimal e NUNCA entra na leitura.`
+      );
+    } else if (utilityType === 'agua') {
+      lines.push(
+        `- NÚMEROS VERMELHOS EM ÁGUA: descarte-os totalmente! Todo dígito impresso em tinta vermelha ou em fundo/moldura vermelha à direita é fração decimal e NUNCA entra na leitura.`
+      );
+    } else {
+      lines.push(
+        `- NÚMEROS VERMELHOS vs PONTO/VÍRGULA: Se o mostrador tiver dígitos vermelhos (frações decimais), descarte-os totalmente! ` +
+        `Porém, se houver ponto ou vírgula entre dígitos normais/pretos (ex: 456.567 ou 456,567), considere o valor inteiro completo (456567).`
+      );
+    }
   }
   if (ctx.meterType) {
     lines.push(`- Tipo de medidor já identificado nesta loja: ${ctx.meterType}.`);

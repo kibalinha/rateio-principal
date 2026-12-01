@@ -248,21 +248,29 @@ export class GeminiService {
   }
 
   /**
-   * Prompt compacto de OCR especializado por utilidade.
-   * Para água/gás: força separação explícita entre blackDigits e redDigits antes de reading
-   * (evita concatenar dígitos de tinta vermelha em fundo branco como em hidrômetros Actaris/Itron/Elster).
+   * Prompt compacto de OCR especializado por utilidade (gás, água ou luz).
+   * Separa explicitamente blackDigits e redDigits antes de reading para nunca concatenar decimais vermelhos.
    */
   private buildCompactOcrPrompt(utilityType: string, context?: OcrReadingContext | null): string {
-    const isWaterOrGas = utilityType === 'agua' || utilityType === 'gas';
-    const utilDesc = utilityType === 'luz'
-      ? 'energia elétrica (kWh)'
-      : utilityType === 'agua'
-        ? 'água/hidrômetro (m³)'
-        : 'gás (m³)';
-    const ctxBlock = formatContextForPrompt(context);
+    const ctxBlock = formatContextForPrompt(context, utilityType);
 
-    if (isWaterOrGas) {
-      return `OCR industrial de precisão para medidor de ${utilDesc}.
+    if (utilityType === 'gas') {
+      return `OCR industrial de precisão para medidor de gás canalizado (m³) — modelos diafragma BK-G4, BK-G6, BK-G10, BK-G16, BK-G25, Elster, Kromschröder, GMT, Itron, Lao.
+${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS DE ZONA PRETA vs ZONA VERMELHA E VÍRGULA (CRÍTICO):
+1. O visor do medidor de gás é dividido em DUAS ZONAS (geralmente separadas por uma VÍRGULA "," branca/vermelha e por uma ÁREA/MOLDURA VERMELHA à direita):
+   - "blackDigits": APENAS os dígitos à ESQUERDA da vírgula (,) que ficam dentro da ZONA/MOLDURA PRETA = metros cúbicos inteiros (m³).
+   - "redDigits": TODOS os 2 ou 3 dígitos à DIREITA da vírgula (,) ou dentro da ÁREA/FUNDO/MOLDURA VERMELHA (ATENÇÃO: nos medidores BK-G4/G6/G10/Elster, os roletes dentro da área vermelha têm fundo de rolete preto com número branco, MAS estão cercados pelo bloco/moldura VERMELHA e ficam APÓS a vírgula "," — TODOS eles são "redDigits" e DEVEM ser descartados!).
+2. "reading" DEVE conter SOMENTE o número inteiro de "blackDigits" (antes da vírgula / fora da área vermelha). NUNCA inclua nenhum dígito que esteja após a vírgula ou dentro da moldura vermelha!
+   - Ex 1 (BK-G10): zona preta "1 3 5 4 6 4" + vírgula "," + zona vermelha "4 8" => blackDigits:"135464", redDigits:"48", reading:135464 (NUNCA 1354644 nem 13546448).
+   - Ex 2: zona preta "0 0 4 5 2" + vírgula "," + zona vermelha "7 8 9" => blackDigits:"00452", redDigits:"789", reading:452.
+3. IGNORE número de série grande no topo (ex: 3979500), Qmax/Qmin, ano, código de barras e etiquetas. Rolete preto entre dois números => dígito menor já completado.
+4. Responda APENAS JSON válido (sem markdown):
+{"blackDigits":"135464","redDigits":"48","reading":135464,"detectedDigits":"135464","meterType":"analogico_rolete"|"digital"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"6 dígitos na zona preta (135464); zona vermelha após vírgula descartada"}
+Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
+    }
+
+    if (utilityType === 'agua') {
+      return `OCR industrial de precisão para medidor de água/hidrômetro (m³).
 ${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS DE COR (CRÍTICO):
 1. Observe a COR da tinta e do fundo de CADA rolete do mostrador principal (da esquerda para a direita):
    - "blackDigits": APENAS os dígitos impressos em TINTA PRETA (ou brancos em fundo preto) = metros cúbicos inteiros (m³).
@@ -277,7 +285,7 @@ ${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS DE COR (CRÍTICO):
 Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
     }
 
-    return `OCR industrial de precisão para medidor de ${utilDesc}. Extraia a leitura acumulada (kWh) do mostrador principal.
+    return `OCR industrial de precisão para medidor de energia elétrica (kWh). Extraia a leitura acumulada (kWh) do mostrador principal.
 ${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS:
 1. DÍGITOS VERMELHOS (se houver): em medidor mecânico com rolete vermelho (tinta vermelha ou fundo vermelho), coloque os pretos em "blackDigits", os vermelhos em "redDigits" e NUNCA inclua os vermelhos em "reading".
 2. PONTO (.) OU VÍRGULA (,) NO DISPLAY (NÃO VERMELHOS): em medidor de energia digital LCD/LED, NUNCA descarte dígitos após "." ou "," — una todos os dígitos em um único inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).

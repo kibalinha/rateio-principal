@@ -88,4 +88,15 @@ describe('OCR context', () => {
     expect(text).toContain('NÚMEROS VERMELHOS');
     expect(text).toContain('descarte-os totalmente');
   });
+
+  it('para gás, instrui a descartar dígitos após a vírgula e área vermelha sem sugerir concatenação', () => {
+    const text = formatContextForPrompt({
+      previousReading: 135400,
+      expectedIntDigits: 6,
+      corrections: []
+    }, 'gas');
+    expect(text).toContain('após a vírgula');
+    expect(text).toContain('moldura vermelha');
+    expect(text).not.toContain('456567');
+  });
 });
