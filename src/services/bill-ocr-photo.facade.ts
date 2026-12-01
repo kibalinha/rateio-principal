@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { IndexedDbService } from './indexed-db.service';
 import { GeminiService } from './gemini.service';
 import { OcrFeedbackService } from './ocr-feedback.service';
@@ -67,7 +67,7 @@ const EMPTY_BATCH_PROGRESS: BatchOcrProgress = {
 @Injectable({
   providedIn: 'root'
 })
-export class BillOcrPhotoFacade {
+export class BillOcrPhotoFacade implements OnDestroy {
   private indexedDb: IndexedDbService = {} as IndexedDbService;
   private geminiService: GeminiService = {} as GeminiService;
   private ocrFeedbackService: OcrFeedbackService = {} as OcrFeedbackService;
@@ -152,48 +152,52 @@ export class BillOcrPhotoFacade {
       const type = this.host.getUtilityType();
       const month = this.host.getSelectedMonth();
 
-      // Evento DELETE direto no Supabase emitido por outro dispositivo (PC ou Mobile)
-      if (payload?.eventType === 'DELETE' && payload.old) {
-        const deletedId = String(payload.old.id || '');
-        const deletedStoreId = payload.old.store_id || (deletedId ? deletedId.split('_')[2] : null);
-        if (deletedStoreId) {
-          if (this.isSelectionActive(type, month)) {
-            this.meterPhotos.update(prev => {
-              const copy = { ...prev };
-              delete copy[deletedStoreId];
-              return copy;
-            });
-          }
-          await this.indexedDb.deleteMeterPhoto(type, month, deletedStoreId);
-          if (this.isSelectionActive(type, month)) {
-            this.host.updateDetailedReading(deletedStoreId, 'hasPhoto', false);
-            this.host.updateDetailedReading(deletedStoreId, 'photoTimestamp', undefined);
-          }
-        }
-      }
-
-      // Re-sincroniza fotos da nuvem mantendo apenas fotos locais ainda não sincronizadas
-      const cloudPhotos = await this.supabaseService.fetchMeterPhotos(type, month);
-      if (!this.isSelectionActive(type, month)) return;
-      if (cloudPhotos !== null) {
-        const currentLocal = this.meterPhotos();
-        const nextPhotos: Record<string, MeterPhotoRecord> = { ...cloudPhotos };
-
-        for (const [storeId, p] of Object.entries(currentLocal)) {
-          if (!p.synced && !cloudPhotos[storeId]) {
-            nextPhotos[storeId] = p;
-          } else if (p.synced && !cloudPhotos[storeId]) {
-            // Foi excluída na nuvem por outro dispositivo: exclui do IndexedDB local também
-            await this.indexedDb.deleteMeterPhoto(type, month, storeId);
+      try {
+        // Evento DELETE direto no Supabase emitido por outro dispositivo (PC ou Mobile)
+        if (payload?.eventType === 'DELETE' && payload.old) {
+          const deletedId = String(payload.old.id || '');
+          const deletedStoreId = payload.old.store_id || (deletedId ? deletedId.split('_')[2] : null);
+          if (deletedStoreId) {
             if (this.isSelectionActive(type, month)) {
-              this.host.updateDetailedReading(storeId, 'hasPhoto', false);
-              this.host.updateDetailedReading(storeId, 'photoTimestamp', undefined);
+              this.meterPhotos.update(prev => {
+                const copy = { ...prev };
+                delete copy[deletedStoreId];
+                return copy;
+              });
+            }
+            await this.indexedDb.deleteMeterPhoto(type, month, deletedStoreId);
+            if (this.isSelectionActive(type, month)) {
+              this.host.updateDetailedReading(deletedStoreId, 'hasPhoto', false);
+              this.host.updateDetailedReading(deletedStoreId, 'photoTimestamp', undefined);
             }
           }
         }
 
+        // Re-sincroniza fotos da nuvem mantendo apenas fotos locais ainda não sincronizadas
+        const cloudPhotos = await this.supabaseService.fetchMeterPhotos(type, month);
         if (!this.isSelectionActive(type, month)) return;
-        this.meterPhotos.set(nextPhotos);
+        if (cloudPhotos !== null) {
+          const currentLocal = this.meterPhotos();
+          const nextPhotos: Record<string, MeterPhotoRecord> = { ...cloudPhotos };
+
+          for (const [storeId, p] of Object.entries(currentLocal)) {
+            if (!p.synced && !cloudPhotos[storeId]) {
+              nextPhotos[storeId] = p;
+            } else if (p.synced && !cloudPhotos[storeId]) {
+              // Foi excluída na nuvem por outro dispositivo: exclui do IndexedDB local também
+              await this.indexedDb.deleteMeterPhoto(type, month, storeId);
+              if (this.isSelectionActive(type, month)) {
+                this.host.updateDetailedReading(storeId, 'hasPhoto', false);
+                this.host.updateDetailedReading(storeId, 'photoTimestamp', undefined);
+              }
+            }
+          }
+
+          if (!this.isSelectionActive(type, month)) return;
+          this.meterPhotos.set(nextPhotos);
+        }
+      } catch (err) {
+        console.warn('Erro ao processar evento Realtime de fotos:', err);
       }
     });
   }
@@ -211,6 +215,10 @@ export class BillOcrPhotoFacade {
 
   destroy(): void {
     this.unsubscribeRealtimePhotos();
+  }
+
+  ngOnDestroy(): void {
+    this.destroy();
   }
 
   resetSelectionUi(): void {
@@ -541,6 +549,18 @@ export class BillOcrPhotoFacade {
           }
         } catch (ocrErr) {
           console.error('Falha no pipeline de OCR do medidor:', ocrErr);
+          if (this.isSelectionActive(type, month)) {
+            this.ocrFeedback.update(prev => ({
+              ...prev,
+              [storeId]: {
+                success: false,
+                message: 'Erro ao consultar o serviço de IA. Foto salva localmente; digite a leitura ou tente novamente.',
+                confidence: 'low',
+                provider: 'none',
+                modelName: 'Erro'
+              }
+            }));
+          }
         } finally {
           if (this.isReadingOcr() === storeId) {
             this.isReadingOcr.set(null);
@@ -797,7 +817,7 @@ export class BillOcrPhotoFacade {
         if (this.indexedDb.isOnline()) {
           this.supabaseService.syncMeterPhoto(updated).catch(() => {});
         }
-      });
+      }).catch(() => {});
       this.meterPhotos.update(prev => ({ ...prev, [storeId]: updated }));
       if (this.activePhotoRecord()?.storeId === storeId) {
         this.activePhotoRecord.set(updated);
@@ -1035,17 +1055,19 @@ export class BillOcrPhotoFacade {
         this.activePhotoRecord.set(rec);
         this.showPhotoModal.set(true);
       } else if (this.indexedDb.isOnline()) {
-        const cloudPhotos = await this.supabaseService.fetchMeterPhotos(type, month);
-        if (!this.isSelectionActive(type, month)) return;
-        if (cloudPhotos && cloudPhotos[storeId]) {
-          const cloudPhoto = cloudPhotos[storeId];
-          this.meterPhotos.update(prev => ({ ...prev, [storeId]: cloudPhoto }));
-          this.activePhotoRecord.set(cloudPhoto);
-          this.showPhotoModal.set(true);
-          await this.indexedDb.saveMeterPhoto(cloudPhoto);
-        }
+        try {
+          const cloudPhotos = await this.supabaseService.fetchMeterPhotos(type, month);
+          if (!this.isSelectionActive(type, month)) return;
+          if (cloudPhotos && cloudPhotos[storeId]) {
+            const cloudPhoto = cloudPhotos[storeId];
+            this.meterPhotos.update(prev => ({ ...prev, [storeId]: cloudPhoto }));
+            this.activePhotoRecord.set(cloudPhoto);
+            this.showPhotoModal.set(true);
+            await this.indexedDb.saveMeterPhoto(cloudPhoto);
+          }
+        } catch {}
       }
-    });
+    }).catch(() => {});
   }
 
   async syncSinglePhoto(photo: MeterPhotoRecord): Promise<void> {

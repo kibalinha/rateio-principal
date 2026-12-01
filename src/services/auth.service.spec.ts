@@ -66,4 +66,41 @@ describe('AuthService - ADMIN_PASSWORD e Proteção Contra Força Bruta', () => 
       expect(service.isAdminLoginLocked()).toBe(false);
     }
   });
+
+  it('não deve promover e-mails arbitrários contendo "admin" no nome (ex: badminton@gmail.com)', async () => {
+    let authCb: ((event: string, session: any) => void) | null = null;
+    const unsubscribeMock = vi.fn();
+
+    const authSvc = new AuthService();
+    (authSvc as any).supabase = {
+      getClient: () => ({
+        auth: {
+          getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
+          onAuthStateChange: vi.fn((cb: any) => {
+            authCb = cb;
+            return { data: { subscription: { unsubscribe: unsubscribeMock } } };
+          }),
+          signOut: vi.fn().mockRejectedValue(new Error('network error'))
+        }
+      })
+    };
+    (authSvc as any).initAuthListener();
+
+    authCb!('SIGNED_IN', { user: { email: 'badminton@gmail.com' } });
+    expect(authSvc.currentUserRole()).toBe('TEC');
+
+    authCb!('SIGNED_IN', { user: { email: 'attacker+admin@evil.com' } });
+    expect(authSvc.currentUserRole()).toBe('TEC');
+
+    authCb!('SIGNED_IN', { user: { email: 'gestor@shopping.com', app_metadata: { role: 'ADM' } } });
+    expect(authSvc.currentUserRole()).toBe('ADM');
+
+    // logout deve resetar usuário e role mesmo quando signOut falha
+    await authSvc.logout();
+    expect(authSvc.user()).toBeNull();
+    expect(authSvc.currentUserRole()).toBe('TEC');
+
+    authSvc.ngOnDestroy();
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
 });

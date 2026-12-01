@@ -1,4 +1,4 @@
-import { Injectable, signal, computed, inject } from '@angular/core';
+import { Injectable, OnDestroy, signal, inject } from '@angular/core';
 import { BillData } from './history.service';
 import { SupabaseService } from './supabase.service';
 
@@ -18,13 +18,27 @@ interface PendingPhotoDeletion {
 @Injectable({
   providedIn: 'root'
 })
-export class IndexedDbService {
+export class IndexedDbService implements OnDestroy {
   private supabase = inject(SupabaseService);
   private readonly DB_NAME = 'ShopRateioDB';
   private readonly DB_VERSION = 3;
 
   private db: IDBDatabase | null = null;
-  private dbReadyPromise: Promise<IDBDatabase>;
+  private dbReadyPromise: Promise<IDBDatabase> | null = null;
+  private upgradeInFlightPromise: Promise<IDBDatabase> | null = null;
+  private syncInFlightPromise: Promise<void> | null = null;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly onOnlineHandler = () => {
+    this.isOnline.set(true);
+    this.showToast('📡 Conexão detectada! Sincronizando dados coletados...');
+    void this.syncPendingData();
+  };
+  private readonly onOfflineHandler = () => {
+    this.isOnline.set(false);
+    this.syncStatus.set('offline');
+    this.showToast('📡 Modo Offline ativado. Todas as leituras serão gravadas com segurança no IndexedDB.');
+  };
 
   // Session Client ID for Optimistic Concurrency Control (Passo D)
   readonly clientSessionId: string = typeof crypto !== 'undefined' && 'randomUUID' in crypto 
@@ -47,8 +61,27 @@ export class IndexedDbService {
 
   constructor() {
     this.dbReadyPromise = this.initIndexedDB();
+    this.dbReadyPromise.catch(() => {});
     this.setupNetworkListeners();
     this.checkStorageQuota().catch(() => {});
+  }
+
+  private attachDbLifecycleHandlers(db: IDBDatabase) {
+    db.onversionchange = () => {
+      try {
+        db.close();
+      } catch {}
+      if (this.db === db) {
+        this.db = null;
+        this.dbReadyPromise = null;
+      }
+    };
+    db.onclose = () => {
+      if (this.db === db) {
+        this.db = null;
+        this.dbReadyPromise = null;
+      }
+    };
   }
 
   // --- 1. INITIALIZE INDEXEDDB ---
@@ -68,6 +101,7 @@ export class IndexedDbService {
 
       request.onsuccess = async (event: Event) => {
         this.db = (event.target as IDBOpenDBRequest).result;
+        this.attachDbLifecycleHandlers(this.db);
         await this.checkAndApplyCleanSlate();
         this.refreshPendingCount();
         this.migrateFromLocalStorage();
@@ -76,7 +110,12 @@ export class IndexedDbService {
 
       request.onerror = (event: Event) => {
         console.error('Error opening IndexedDB:', (event.target as IDBOpenDBRequest).error);
+        this.dbReadyPromise = null;
         reject((event.target as IDBOpenDBRequest).error);
+      };
+
+      request.onblocked = () => {
+        console.warn('Abertura do IndexedDB bloqueada por outra aba.');
       };
     });
   }
@@ -121,15 +160,24 @@ export class IndexedDbService {
   async clearAllLocalData(): Promise<void> {
     try {
       const db = await this.getDb();
-      const storeNames = ['stores', 'bills', 'meter_photos', 'sync_queue'];
-      for (const name of storeNames) {
-        if (db.objectStoreNames.contains(name)) {
-          try {
-            const tx = db.transaction(name, 'readwrite');
+      const storeNames = ['stores', 'bills', 'meter_photos', 'sync_queue'].filter(n =>
+        db.objectStoreNames.contains(n)
+      );
+      if (storeNames.length === 0) return;
+
+      await new Promise<void>((resolve, reject) => {
+        try {
+          const tx = db.transaction(storeNames, 'readwrite');
+          for (const name of storeNames) {
             tx.objectStore(name).clear();
-          } catch {}
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('Transação abortada ao limpar IndexedDB'));
+        } catch (err) {
+          reject(err);
         }
-      }
+      });
     } catch (e) {
       console.warn('Erro ao limpar IndexedDB local:', e);
     }
@@ -172,17 +220,25 @@ export class IndexedDbService {
   private setupNetworkListeners() {
     if (typeof window === 'undefined') return;
 
-    window.addEventListener('online', () => {
-      this.isOnline.set(true);
-      this.showToast('📡 Conexão detectada! Sincronizando dados coletados...');
-      this.syncPendingData();
-    });
+    window.addEventListener('online', this.onOnlineHandler);
+    window.addEventListener('offline', this.onOfflineHandler);
+  }
 
-    window.addEventListener('offline', () => {
-      this.isOnline.set(false);
-      this.syncStatus.set('offline');
-      this.showToast('📡 Modo Offline ativado. Todas as leituras serão gravadas com segurança no IndexedDB.');
-    });
+  ngOnDestroy(): void {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnlineHandler);
+      window.removeEventListener('offline', this.onOfflineHandler);
+    }
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {}
+      this.db = null;
+    }
   }
 
   // --- 3. MIGRATION & REHYDRATION ---
@@ -298,12 +354,21 @@ export class IndexedDbService {
   async saveStores(stores: Store[]): Promise<void> {
     try {
       const db = await this.ensureStoreExists('stores');
-      const tx = db.transaction('stores', 'readwrite');
-      const storeObj = tx.objectStore('stores');
-      storeObj.clear(); // Limpa para remover lojas excluídas
-      for (const s of stores) {
-        storeObj.put(s);
-      }
+      await new Promise<void>((resolve, reject) => {
+        try {
+          const tx = db.transaction('stores', 'readwrite');
+          const storeObj = tx.objectStore('stores');
+          storeObj.clear(); // Limpa para remover lojas excluídas
+          for (const s of stores) {
+            storeObj.put(s);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('Transação abortada ao salvar lojas'));
+        } catch (err) {
+          reject(err);
+        }
+      });
     } catch (e) {
       console.warn('Error saving stores to IndexedDB:', e);
     }
@@ -370,29 +435,35 @@ export class IndexedDbService {
   }
 
   async getAllBills(): Promise<Record<string, BillData>> {
+    const result: Record<string, BillData> = {};
     try {
       const records = await this.getAllRecords<StoredBillRecord>('bills');
-      const result: Record<string, BillData> = {};
       records.forEach(r => {
         if (r.id) {
           const { id, synced, ...data } = r;
           result[r.id] = data as BillData;
         }
       });
+    } catch (err) {
+      console.warn('Error reading bills from IndexedDB, falling back to localStorage:', err);
+    }
 
-      // Merge with localStorage if any missing
-      if (typeof localStorage !== 'undefined') {
+    // Merge with localStorage if any missing (ou se IndexedDB falhou)
+    if (typeof localStorage !== 'undefined') {
+      try {
         const localHistory = localStorage.getItem('shop_rateio_history');
         if (localHistory) {
           const parsed = JSON.parse(localHistory);
-          Object.assign(result, parsed, result);
+          if (parsed && typeof parsed === 'object') {
+            Object.assign(result, parsed, result);
+          }
         }
+      } catch (err) {
+        console.warn('Error reading bills from localStorage fallback:', err);
       }
-
-      return result;
-    } catch {
-      return {};
     }
+
+    return result;
   }
 
   // --- 5. SYNC QUEUE MANAGEMENT & AUTO-SYNC ---
@@ -410,11 +481,21 @@ export class IndexedDbService {
   }
 
   async syncPendingData(): Promise<void> {
+    if (this.syncInFlightPromise) {
+      return this.syncInFlightPromise;
+    }
     if (!this.isOnline()) {
       this.showToast('⚠️ Sem conexão com a internet. Não é possível sincronizar no momento.');
       return;
     }
 
+    this.syncInFlightPromise = this.executeSyncPendingData().finally(() => {
+      this.syncInFlightPromise = null;
+    });
+    return this.syncInFlightPromise;
+  }
+
+  private async executeSyncPendingData(): Promise<void> {
     this.syncStatus.set('syncing');
 
     try {
@@ -477,27 +558,37 @@ export class IndexedDbService {
         }
       }
 
-      // 4. Sincroniza eventuais fotos em fallback localStorage
+      // 4. Sincroniza eventuais fotos em fallback localStorage (coleta chaves antes de remover para não pular índices)
       if (typeof localStorage !== 'undefined') {
+        const fallbackKeys: string[] = [];
         for (let i = 0; i < localStorage.length; i++) {
           const key = localStorage.key(i);
           if (key && key.startsWith('fallback_photo_')) {
-            try {
-              const raw = localStorage.getItem(key);
-              if (raw) {
-                const fbPhoto = JSON.parse(raw) as MeterPhotoRecord;
-                if (!fbPhoto.synced) {
-                  const ok = await this.supabase.syncMeterPhoto(fbPhoto);
-                  if (ok) {
-                    fbPhoto.synced = true;
-                    localStorage.setItem(key, JSON.stringify(fbPhoto));
+            fallbackKeys.push(key);
+          }
+        }
+        for (const key of fallbackKeys) {
+          try {
+            const raw = localStorage.getItem(key);
+            if (raw) {
+              const fbPhoto = JSON.parse(raw) as MeterPhotoRecord;
+              if (!fbPhoto.synced) {
+                const ok = await this.supabase.syncMeterPhoto(fbPhoto);
+                if (ok) {
+                  fbPhoto.synced = true;
+                  try {
                     await this.putRecord('meter_photos', fbPhoto);
-                    photosSynced++;
+                    localStorage.removeItem(key);
+                  } catch {
+                    try {
+                      localStorage.setItem(key, JSON.stringify(fbPhoto));
+                    } catch {}
                   }
+                  photosSynced++;
                 }
               }
-            } catch {}
-          }
+            }
+          } catch {}
         }
       }
 
@@ -588,15 +679,22 @@ export class IndexedDbService {
   async saveMeterPhoto(record: MeterPhotoRecord): Promise<void> {
     try {
       await this.putRecord('meter_photos', record);
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.removeItem(`fallback_photo_${record.id}`);
+        } catch {}
+      }
       await this.refreshPendingCount();
       this.showToast(`📷 Foto salva no IndexedDB (${record.luc} - ${record.storeName})`);
     } catch (err) {
       console.warn('Aviso: Salvamento direto no IndexedDB falhou, aplicando fallback local:', err);
-      try {
-        const key = `fallback_photo_${record.id}`;
-        localStorage.setItem(key, JSON.stringify(record));
-      } catch (lsErr) {
-        console.warn('Quota de localStorage excedida:', lsErr);
+      if (typeof localStorage !== 'undefined') {
+        try {
+          const key = `fallback_photo_${record.id}`;
+          localStorage.setItem(key, JSON.stringify(record));
+        } catch (lsErr) {
+          console.warn('Quota de localStorage excedida:', lsErr);
+        }
       }
       await this.refreshPendingCount();
       this.showToast(`📷 Foto registrada com sucesso (${record.luc})`);
@@ -761,7 +859,15 @@ export class IndexedDbService {
           remaining.push(item);
         }
       }
-      localStorage.setItem(key, JSON.stringify(remaining));
+      try {
+        if (remaining.length === 0) {
+          localStorage.removeItem(key);
+        } else {
+          localStorage.setItem(key, JSON.stringify(remaining));
+        }
+      } catch (quotaErr) {
+        console.warn('Erro de quota ao atualizar fila de exclusão de fotos:', quotaErr);
+      }
       return deletedCount;
     } catch {
       return 0;
@@ -792,19 +898,29 @@ export class IndexedDbService {
         if (!result) return reject('Falha ao ler arquivo de imagem');
 
         const img = new Image();
+        const cleanupImageAndCanvas = (canvas?: HTMLCanvasElement) => {
+          if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+          img.onload = null;
+          img.onerror = null;
+          img.src = '';
+        };
+
         img.onload = () => {
-          let width = img.width;
-          let height = img.height;
+          let width = img.width || 1;
+          let height = img.height || 1;
 
           // Manter proporção
           if (width > height) {
             if (width > maxWidth) {
-              height = Math.round((height * maxWidth) / width);
+              height = Math.max(1, Math.round((height * maxWidth) / width));
               width = maxWidth;
             }
           } else {
             if (height > maxHeight) {
-              width = Math.round((width * maxHeight) / height);
+              width = Math.max(1, Math.round((width * maxHeight) / height));
               height = maxHeight;
             }
           }
@@ -814,41 +930,47 @@ export class IndexedDbService {
           canvas.height = height;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
+            cleanupImageAndCanvas(canvas);
             return resolve(result); // Fallback se não conseguir canvas 2d
           }
 
-          // Desenhar imagem redimensionada
-          ctx.drawImage(img, 0, 0, width, height);
-
-          // Estampar tarja e texto de evidência (comprovante incontestável)
-          const now = new Date();
-          const timestampStr = now.toLocaleString('pt-BR', {
-            day: '2-digit', month: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit', second: '2-digit'
-          });
-          const bannerText = watermarkText 
-            ? `ShopRateio • ${watermarkText} • ${timestampStr}` 
-            : `ShopRateio • Evidência de Medidor • ${timestampStr}`;
-
-          const barHeight = Math.max(28, Math.round(height * 0.04));
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.75)'; // Slate 900 semi-transparente
-          ctx.fillRect(0, height - barHeight, width, barHeight);
-
-          ctx.font = `bold ${Math.max(11, Math.round(barHeight * 0.45))}px monospace`;
-          ctx.fillStyle = '#f8fafc';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(bannerText, 10, height - (barHeight / 2));
-
           try {
+            // Desenhar imagem redimensionada
+            ctx.drawImage(img, 0, 0, width, height);
+
+            // Estampar tarja e texto de evidência (comprovante incontestável)
+            const now = new Date();
+            const timestampStr = now.toLocaleString('pt-BR', {
+              day: '2-digit', month: '2-digit', year: 'numeric',
+              hour: '2-digit', minute: '2-digit', second: '2-digit'
+            });
+            const bannerText = watermarkText
+              ? `ShopRateio • ${watermarkText} • ${timestampStr}`
+              : `ShopRateio • Evidência de Medidor • ${timestampStr}`;
+
+            const barHeight = Math.max(28, Math.round(height * 0.04));
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.75)'; // Slate 900 semi-transparente
+            ctx.fillRect(0, height - barHeight, width, barHeight);
+
+            ctx.font = `bold ${Math.max(11, Math.round(barHeight * 0.45))}px monospace`;
+            ctx.fillStyle = '#f8fafc';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(bannerText, 10, height - (barHeight / 2));
+
             const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
             resolve(compressedDataUrl);
           } catch (err) {
             console.warn('Canvas toDataURL failed, using raw data url', err);
             resolve(result);
+          } finally {
+            cleanupImageAndCanvas(canvas);
           }
         };
 
-        img.onerror = () => reject('Erro ao decodificar imagem para compactação');
+        img.onerror = () => {
+          cleanupImageAndCanvas();
+          reject('Erro ao decodificar imagem para compactação');
+        };
         img.src = result;
       };
 
@@ -860,6 +982,9 @@ export class IndexedDbService {
   // --- 7. GENERIC INDEXEDDB HELPERS ---
   private async getDb(): Promise<IDBDatabase> {
     if (this.db) return this.db;
+    if (!this.dbReadyPromise) {
+      this.dbReadyPromise = this.initIndexedDB();
+    }
     return this.dbReadyPromise;
   }
 
@@ -867,8 +992,16 @@ export class IndexedDbService {
    * Verifica se a objectStore solicitada existe na base.
    * Se não existir (por exemplo, banco aberto em versão antiga no cliente),
    * fecha a conexão e realiza upgrade incremental instantâneo criando a tabela.
+   * Serializa upgrades concorrentes para evitar InvalidStateError.
    */
   private async ensureStoreExists(storeName: string): Promise<IDBDatabase> {
+    if (this.upgradeInFlightPromise) {
+      const upgraded = await this.upgradeInFlightPromise;
+      if (upgraded.objectStoreNames.contains(storeName)) {
+        return upgraded;
+      }
+    }
+
     const db = await this.getDb();
     if (db.objectStoreNames.contains(storeName)) {
       return db;
@@ -877,8 +1010,11 @@ export class IndexedDbService {
     console.warn(`ObjectStore '${storeName}' ausente no IndexedDB v${db.version}. Executando auto-upgrade da base...`);
     const nextVersion = Math.max(this.DB_VERSION, db.version + 1);
     db.close();
+    if (this.db === db) {
+      this.db = null;
+    }
 
-    return new Promise((resolve, reject) => {
+    const upgradePromise = new Promise<IDBDatabase>((resolve, reject) => {
       const req = window.indexedDB.open(this.DB_NAME, nextVersion);
       req.onupgradeneeded = (event: IDBVersionChangeEvent) => {
         const upgradedDb = (event.target as IDBOpenDBRequest).result;
@@ -886,13 +1022,23 @@ export class IndexedDbService {
       };
       req.onsuccess = () => {
         this.db = req.result;
+        this.attachDbLifecycleHandlers(this.db);
+        this.dbReadyPromise = Promise.resolve(this.db);
         resolve(this.db);
       };
       req.onerror = () => {
         console.error('Falha ao auto-atualizar IndexedDB:', req.error);
+        this.dbReadyPromise = null;
         reject(req.error);
       };
+    }).finally(() => {
+      if (this.upgradeInFlightPromise === upgradePromise) {
+        this.upgradeInFlightPromise = null;
+      }
     });
+
+    this.upgradeInFlightPromise = upgradePromise;
+    return upgradePromise;
   }
 
   private async getBillById(id: string): Promise<StoredBillRecord | null> {
@@ -948,7 +1094,9 @@ export class IndexedDbService {
         const tx = db.transaction(storeName, 'readwrite');
         const store = tx.objectStore(storeName);
         const req = store.put(item);
-        req.onsuccess = () => resolve();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || req.error);
+        tx.onabort = () => reject(tx.error || req.error || new Error('Transação IndexedDB abortada'));
         req.onerror = () => reject(req.error);
       } catch (err) {
         reject(err);
@@ -965,6 +1113,7 @@ export class IndexedDbService {
         const req = store.getAll();
         req.onsuccess = () => resolve((req.result || []) as T[]);
         req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error || req.error);
       } catch (err) {
         reject(err);
       }
@@ -978,7 +1127,9 @@ export class IndexedDbService {
         const tx = db.transaction(storeName, 'readwrite');
         const store = tx.objectStore(storeName);
         const req = store.delete(key);
-        req.onsuccess = () => resolve();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || req.error);
+        tx.onabort = () => reject(tx.error || req.error || new Error('Transação IndexedDB abortada'));
         req.onerror = () => reject(req.error);
       } catch (err) {
         reject(err);
@@ -1056,7 +1207,11 @@ export class IndexedDbService {
   // --- 7. TOAST NOTIFICATION HELPER ---
   showToast(msg: string) {
     this.syncMessage.set(msg);
-    setTimeout(() => {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = setTimeout(() => {
+      this.toastTimer = null;
       if (this.syncMessage() === msg) {
         this.syncMessage.set(null);
       }

@@ -1,4 +1,4 @@
-import { Injectable, signal, inject } from '@angular/core';
+import { Injectable, OnDestroy, signal, inject } from '@angular/core';
 import { OcrFeedbackEntry, OcrPendingConfirmation, UtilityType } from '../models';
 import { SupabaseService } from './supabase.service';
 
@@ -11,16 +11,38 @@ const MAX_ENTRIES = 1000;
  * a seleção automática do melhor motor e o painel de qualidade do OCR.
  */
 @Injectable({ providedIn: 'root' })
-export class OcrFeedbackService {
-  private supabase = inject(SupabaseService);
+export class OcrFeedbackService implements OnDestroy {
+  private supabase: SupabaseService = (() => {
+    try {
+      return inject(SupabaseService);
+    } catch {
+      return {} as SupabaseService;
+    }
+  })();
   private readonly _entries = signal<OcrFeedbackEntry[]>(this.load());
   readonly entries = this._entries.asReadonly();
   readonly isSyncingCloud = signal<boolean>(false);
+  private initialSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // Sincroniza em background dados da equipe se online
-    if (typeof window !== 'undefined' && navigator.onLine) {
-      setTimeout(() => this.syncFromCloud(), 1500);
+    if (
+      typeof window !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      navigator.onLine &&
+      typeof this.supabase?.fetchOcrFeedbacks === 'function'
+    ) {
+      this.initialSyncTimer = setTimeout(() => {
+        this.initialSyncTimer = null;
+        void this.syncFromCloud();
+      }, 1500);
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.initialSyncTimer) {
+      clearTimeout(this.initialSyncTimer);
+      this.initialSyncTimer = null;
     }
   }
 
@@ -56,7 +78,9 @@ export class OcrFeedbackService {
     this.persist(next);
 
     // Sincroniza assincronamente com Supabase
-    this.supabase.syncOcrFeedback(entry).catch(() => {});
+    if (typeof this.supabase?.syncOcrFeedback === 'function') {
+      this.supabase.syncOcrFeedback(entry).catch(() => {});
+    }
 
     return entry;
   }
@@ -116,6 +140,7 @@ export class OcrFeedbackService {
   }
 
   private persist(entries: OcrFeedbackEntry[]) {
+    if (typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
     } catch (e) {

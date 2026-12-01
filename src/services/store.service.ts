@@ -1,4 +1,4 @@
-import { Injectable, signal, computed, inject } from '@angular/core';
+import { Injectable, OnDestroy, signal, computed, inject } from '@angular/core';
 import { IndexedDbService } from './indexed-db.service';
 import { SupabaseService } from './supabase.service';
 
@@ -40,7 +40,7 @@ export {
 @Injectable({
   providedIn: 'root'
 })
-export class StoreService {
+export class StoreService implements OnDestroy {
   private readonly STORAGE_KEY = 'shop_rateio_stores_data';
   private readonly MONTHLY_LISTS_STORAGE_KEY = 'shop_rateio_monthly_store_lists';
   private readonly HIDDEN_REGISTRY_STORAGE_KEY = 'shop_rateio_hidden_tech_registry_v2';
@@ -67,6 +67,17 @@ export class StoreService {
   private suppressRealtimeUntilMs = 0;
   private realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingMonthlyListsSync = false;
+  private unsubscribeStoresRealtime: (() => void) | null = null;
+  private readonly onOnlineHandler = () => {
+    this.syncStoresToSupabase().catch(() => {});
+    if (this.pendingMonthlyListsSync && typeof this.supabase?.syncMonthlyStoreLists === 'function') {
+      this.supabase.syncMonthlyStoreLists(this.monthlyStoreListsSignal())
+        .then(ok => {
+          if (ok) this.pendingMonthlyListsSync = false;
+        })
+        .catch(() => {});
+    }
+  };
 
   constructor() {
     try {
@@ -98,8 +109,25 @@ export class StoreService {
     }
   }
 
+  private safeSetLocalStorage(key: string, value: string): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(key, value);
+    } catch (e) {
+      console.warn(`LocalStorage quota/erro ao gravar "${key}":`, e);
+    }
+  }
+
+  private safeRemoveLocalStorage(key: string): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  }
+
   private setupRealtimeSync() {
-    this.supabase.subscribeToStores(() => {
+    this.unsubscribeStoresRealtime?.();
+    const unsub = this.supabase.subscribeToStores(() => {
       if (this.isLocalWriteInFlight || Date.now() < this.suppressRealtimeUntilMs) {
         return;
       }
@@ -114,18 +142,24 @@ export class StoreService {
         this.refreshStoresFromSupabase().catch(() => {});
       }, 800);
     });
+    this.unsubscribeStoresRealtime = typeof unsub === 'function' ? unsub : null;
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', () => {
-        this.syncStoresToSupabase().catch(() => {});
-        if (this.pendingMonthlyListsSync && typeof this.supabase?.syncMonthlyStoreLists === 'function') {
-          this.supabase.syncMonthlyStoreLists(this.monthlyStoreListsSignal())
-            .then(ok => {
-              if (ok) this.pendingMonthlyListsSync = false;
-            })
-            .catch(() => {});
-        }
-      });
+      window.addEventListener('online', this.onOnlineHandler);
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.realtimeDebounceTimer) {
+      clearTimeout(this.realtimeDebounceTimer);
+      this.realtimeDebounceTimer = null;
+    }
+    try {
+      this.unsubscribeStoresRealtime?.();
+    } catch {}
+    this.unsubscribeStoresRealtime = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnlineHandler);
     }
   }
 
@@ -142,9 +176,7 @@ export class StoreService {
           return rest as Store;
         });
         this.storesSignal.set(cleaned);
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(this.STORAGE_KEY, JSON.stringify(cleaned));
-        }
+        this.safeSetLocalStorage(this.STORAGE_KEY, JSON.stringify(cleaned));
         await this.indexedDb?.saveStores?.(cleaned);
       }
       return ok;
@@ -213,9 +245,7 @@ export class StoreService {
         if (pendingLocal.length > 0) {
           finalStores = [...mergedRemoteStores, ...pendingLocal];
         }
-        if (pendingLocal.length > 0 || hasLocalDirtyWins) {
-          this.supabase.syncStores(finalStores).catch(() => {});
-        }
+        const needsPushToCloud = pendingLocal.length > 0 || hasLocalDirtyWins;
 
         // Mescla configuração de lojas ocultas do técnico por utilidade (armazenada em bills/__hidden_from_tech_v1__)
         const localPayload = this.buildHiddenFromTechPayload(local);
@@ -303,29 +333,48 @@ export class StoreService {
         }
 
         this.storesSignal.set(finalStores);
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(this.STORAGE_KEY, JSON.stringify(finalStores));
-        }
+        this.safeSetLocalStorage(this.STORAGE_KEY, JSON.stringify(finalStores));
         await this.indexedDb?.saveStores?.(finalStores);
 
+        if (needsPushToCloud && typeof this.supabase?.syncStores === 'function') {
+          this.suppressRealtimeUntilMs = Math.max(this.suppressRealtimeUntilMs, Date.now() + 2000);
+          this.supabase.syncStores(finalStores).then(ok => {
+            if (ok) {
+              const cleaned = finalStores.map(s => {
+                const { _offlineCreated, _dirtySync, ...rest } = s as any;
+                return rest as Store;
+              });
+              this.storesSignal.set(cleaned);
+              this.safeSetLocalStorage(this.STORAGE_KEY, JSON.stringify(cleaned));
+              this.indexedDb?.saveStores?.(cleaned)?.catch?.(() => {});
+            }
+          }).catch(() => {});
+        }
+
         // Também atualiza listas mensais usando a nuvem como fonte autoritativa (removendo chaves apagadas remotamente)
+        // Exceto quando há alterações locais pendentes de sincronização (offline), preservando-as!
         if (typeof this.supabase?.fetchMonthlyStoreLists === 'function') {
-          const remoteLists = await this.supabase.fetchMonthlyStoreLists();
-          if (this.isLocalWriteInFlight) return;
-          if (remoteLists && typeof remoteLists === 'object') {
-            const cleanedRemote: Record<string, string[]> = {};
-            for (const [key, remoteList] of Object.entries(remoteLists)) {
-              if (Array.isArray(remoteList)) {
-                cleanedRemote[key] = remoteList;
+          if (this.pendingMonthlyListsSync) {
+            const localLists = this.monthlyStoreListsSignal();
+            if (typeof this.supabase?.syncMonthlyStoreLists === 'function') {
+              this.supabase.syncMonthlyStoreLists(localLists).then(ok => {
+                if (ok) this.pendingMonthlyListsSync = false;
+              }).catch(() => {});
+            }
+          } else {
+            const remoteLists = await this.supabase.fetchMonthlyStoreLists();
+            if (this.isLocalWriteInFlight) return;
+            if (remoteLists && typeof remoteLists === 'object') {
+              const cleanedRemote: Record<string, string[]> = {};
+              for (const [key, remoteList] of Object.entries(remoteLists)) {
+                if (Array.isArray(remoteList)) {
+                  cleanedRemote[key] = remoteList;
+                }
               }
+              this.monthlyStoreListsSignal.set(cleanedRemote);
+              this.safeSetLocalStorage(this.MONTHLY_LISTS_STORAGE_KEY, JSON.stringify(cleanedRemote));
+              this.indexedDb?.saveMonthlyStoreLists?.(cleanedRemote)?.catch?.(() => {});
             }
-            this.monthlyStoreListsSignal.set(cleanedRemote);
-            if (typeof localStorage !== 'undefined') {
-              try {
-                localStorage.setItem(this.MONTHLY_LISTS_STORAGE_KEY, JSON.stringify(cleanedRemote));
-              } catch {}
-            }
-            this.indexedDb?.saveMonthlyStoreLists?.(cleanedRemote);
           }
         }
       }
@@ -408,14 +457,8 @@ export class StoreService {
   }
 
   private persistMonthlyStoreLists(lists: Record<string, string[]>, syncToCloud: boolean = true) {
-    if (typeof localStorage !== 'undefined') {
-      try {
-        localStorage.setItem(this.MONTHLY_LISTS_STORAGE_KEY, JSON.stringify(lists));
-      } catch (e) {
-        console.error('Erro ao salvar listas mensais de lojas:', e);
-      }
-    }
-    this.indexedDb?.saveMonthlyStoreLists?.(lists);
+    this.safeSetLocalStorage(this.MONTHLY_LISTS_STORAGE_KEY, JSON.stringify(lists));
+    this.indexedDb?.saveMonthlyStoreLists?.(lists)?.catch?.(() => {});
     if (syncToCloud) {
       const syncPromise = this.supabase?.syncMonthlyStoreLists?.(lists);
       if (syncPromise && typeof syncPromise.then === 'function') {
@@ -648,11 +691,9 @@ export class StoreService {
       this.storesSignal.set([]);
       this.monthlyStoreListsSignal.set({});
       this.hiddenRegistrySignal.set(emptyReg);
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(this.STORAGE_KEY, JSON.stringify([]));
-        localStorage.removeItem(this.MONTHLY_LISTS_STORAGE_KEY);
-        localStorage.removeItem(this.HIDDEN_REGISTRY_STORAGE_KEY);
-      }
+      this.safeSetLocalStorage(this.STORAGE_KEY, JSON.stringify([]));
+      this.safeRemoveLocalStorage(this.MONTHLY_LISTS_STORAGE_KEY);
+      this.safeRemoveLocalStorage(this.HIDDEN_REGISTRY_STORAGE_KEY);
       await this.indexedDb?.saveStores?.([]);
       await this.indexedDb?.saveMonthlyStoreLists?.({});
       await this.supabase?.clearAllStores?.();
@@ -1463,7 +1504,7 @@ export class StoreService {
       this.monthlyStoreListsSignal.update(current => {
         const updated: Record<string, string[]> = {};
         for (const [k, ids] of Object.entries(current)) {
-          updated[k] = ids.filter(storeId => storeId !== id);
+          updated[k] = Array.isArray(ids) ? ids.filter(storeId => storeId !== id) : [];
         }
         nextLists = updated;
         this.persistMonthlyStoreLists(updated, false);

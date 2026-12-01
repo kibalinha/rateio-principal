@@ -26,13 +26,23 @@ const AI_PROXY_URL = '/api/ai';
   providedIn: 'root'
 })
 export class GeminiService {
-  private sanitizer = inject(SecuritySanitizerService);
+  private sanitizer: SecuritySanitizerService = (() => {
+    try {
+      return inject(SecuritySanitizerService);
+    } catch {
+      return new SecuritySanitizerService();
+    }
+  })();
 
   constructor() { }
 
   private getLocalKey(name: 'gemini_api_key' | 'groq_api_key'): string {
     if (typeof localStorage === 'undefined') return '';
-    return localStorage.getItem(name) || '';
+    try {
+      return localStorage.getItem(name) || '';
+    } catch {
+      return '';
+    }
   }
 
   /** Mantido por compatibilidade: chaves vindas da nuvem não são mais aceitas no cliente. */
@@ -64,10 +74,17 @@ export class GeminiService {
     const apply = (provider: 'groq' | 'gemini', storageKey: string, raw?: string) => {
       if (raw === undefined) return;
       const trimmed = raw.trim();
-      if (!trimmed) { localStorage.removeItem(storageKey); return; }
+      if (!trimmed) {
+        try { localStorage.removeItem(storageKey); } catch {}
+        return;
+      }
       const valid = this.sanitizer.validateKey(provider, trimmed);
       if (!valid.valid) throw new Error(valid.error || `Chave ${provider} inválida`);
-      localStorage.setItem(storageKey, valid.sanitizedKey);
+      try {
+        localStorage.setItem(storageKey, valid.sanitizedKey);
+      } catch (e) {
+        throw new Error('Armazenamento local cheio (QuotaExceededError) ao salvar chave de IA.');
+      }
     };
     apply('groq', 'groq_api_key', groqKey);
     apply('gemini', 'gemini_api_key', geminiKey);
@@ -90,15 +107,26 @@ export class GeminiService {
           signal
         });
     if (!response.ok) {
-      throw new Error(`Groq HTTP ${response.status}: ${await response.text()}`);
+      const errText = await response.text().catch(() => '');
+      throw new Error(`Groq HTTP ${response.status}: ${this.sanitizer.sanitize(errText.slice(0, 500))}`);
     }
-    const raw: unknown = await response.json();
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      throw new Error('Groq retornou resposta inválida (não-JSON).');
+    }
     const parsed = GroqChatCompletionSchema.safeParse(raw);
     return parsed.success ? parsed.data : {};
   }
 
   /** Chamada Gemini generateContent (REST). Retorna o texto concatenado da resposta. */
-  private async callGemini(model: string, parts: Array<Record<string, unknown>>, generationConfig?: Record<string, unknown>): Promise<string> {
+  private async callGemini(
+    model: string,
+    parts: Array<Record<string, unknown>>,
+    generationConfig?: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<string> {
     const payload: Record<string, unknown> = { contents: [{ role: 'user', parts }] };
     if (generationConfig) payload['generationConfig'] = generationConfig;
 
@@ -107,17 +135,25 @@ export class GeminiService {
       ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: 'POST',
           headers: { 'x-goog-api-key': localKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal
         })
       : await fetch(AI_PROXY_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: 'gemini', model, payload })
+          body: JSON.stringify({ provider: 'gemini', model, payload }),
+          signal
         });
     if (!response.ok) {
-      throw new Error(`Gemini HTTP ${response.status}: ${await response.text()}`);
+      const errText = await response.text().catch(() => '');
+      throw new Error(`Gemini HTTP ${response.status}: ${this.sanitizer.sanitize(errText.slice(0, 500))}`);
     }
-    const raw: unknown = await response.json();
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      throw new Error('Gemini retornou resposta inválida (não-JSON).');
+    }
     const parsed = GeminiGenerateContentSchema.safeParse(raw);
     if (!parsed.success) return '';
     return (parsed.data.candidates?.[0]?.content?.parts || [])
@@ -151,12 +187,17 @@ export class GeminiService {
 
     // Se for URL remota (ex: imagem pública do Supabase Storage no PC)
     if (imageBase64.startsWith('http://') || imageBase64.startsWith('https://')) {
+      const fetchController = new AbortController();
+      const fetchTimeout = setTimeout(() => fetchController.abort(), 15000);
       try {
-        const resp = await fetch(imageBase64);
+        const resp = await fetch(imageBase64, { signal: fetchController.signal });
         if (!resp.ok) {
           throw new Error(`Falha HTTP ${resp.status} ao baixar foto.`);
         }
         const blob = await resp.blob();
+        if (blob.size > 15 * 1024 * 1024) {
+          throw new Error('Imagem remota excede o limite de 15 MB para OCR.');
+        }
         mimeType = blob.type || 'image/jpeg';
         const buffer = await blob.arrayBuffer();
         const bytes = new Uint8Array(buffer);
@@ -167,8 +208,8 @@ export class GeminiService {
         }
         cleanBase64 = btoa(binary);
       } catch (fetchErr: unknown) {
-        console.error('Erro ao baixar foto da nuvem para OCR:', fetchErr);
-        const errMessage = fetchErr instanceof Error ? fetchErr.message : 'Falha de rede';
+        console.error('Erro ao baixar foto da nuvem para OCR:', this.sanitizer.sanitizeError(fetchErr));
+        const errMessage = this.sanitizer.sanitizeError(fetchErr) || 'Falha de rede';
         return {
           success: false,
           reading: null,
@@ -177,6 +218,8 @@ export class GeminiService {
           provider: 'none',
           modelName: 'None'
         };
+      } finally {
+        clearTimeout(fetchTimeout);
       }
     } else if (imageBase64.includes(';base64,')) {
       const parts = imageBase64.split(';base64,');
@@ -355,10 +398,10 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
           max_tokens: 300
         }, controller.signal);
 
-      clearTimeout(timeout);
-
       const content = data.choices?.[0]?.message?.content || '{}';
-      const rawParsed: unknown = JSON.parse(content);
+      const cleanJson = content.replace(/```json/gi, '').replace(/```/gi, '').trim();
+      const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
+      const rawParsed: unknown = JSON.parse(jsonMatch ? jsonMatch[0] : cleanJson);
       const validated = OcrRawResponseSchema.safeParse(rawParsed);
       const parsed: OcrRawResponse = validated.success ? validated.data : {};
 
@@ -378,7 +421,6 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
       };
 
     } catch (error: unknown) {
-      clearTimeout(timeout);
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('warn', 'OCR Groq', 'Falha na chamada ao Qwen 3.8 27B:', sanitizedErr);
       return {
@@ -390,6 +432,8 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
         modelName: 'Qwen 3.8 27B (Groq)',
         fallbackUsed: false
       };
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -469,9 +513,19 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
         text: prompt,
       };
 
-      const rawText = await this.callGemini('gemini-3.8-flash', [imagePart, textPart], {
-        responseMimeType: 'application/json',
-      });
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 22000);
+      let rawText = '';
+      try {
+        rawText = await this.callGemini(
+          'gemini-3.8-flash',
+          [imagePart, textPart],
+          { responseMimeType: 'application/json' },
+          controller.signal
+        );
+      } finally {
+        clearTimeout(timeout);
+      }
       const cleanJson = rawText.replace(/```json/gi, '').replace(/```/gi, '').trim();
 
       try {
@@ -669,7 +723,10 @@ export function parseOcrReadingNumber(rawVal: unknown, detectedDigits?: unknown)
   }
 
   // 2. Se rawVal for float (ex: 456.567 gerado pelo parser JSON)
-  if (typeof rawVal === 'number' && !isNaN(rawVal)) {
+  if (typeof rawVal === 'number') {
+    if (!Number.isFinite(rawVal) || rawVal < 0) {
+      return null;
+    }
     if (!Number.isInteger(rawVal)) {
       const floatStr = String(rawVal).replace(/[^\d]/g, '');
       const parsed = parseInt(floatStr, 10);

@@ -22,7 +22,9 @@ export function sanitizeSecurityString(input: string): string {
     // Mascara chaves Google AI / Gemini (AIzaSy...)
     .replace(/AIza[0-9A-Za-z-_]{30,50}/g, (match) => maskApiKey(match))
     // Mascara chaves Groq (gsk_...)
-    .replace(/gsk_[0-9A-Za-z]{20,}/g, (match) => maskApiKey(match))
+    .replace(/gsk_[0-9A-Za-z_-]{16,}/g, (match) => maskApiKey(match))
+    // Mascara chaves Supabase secret (sb_secret_...)
+    .replace(/sb_secret_[0-9A-Za-z_-]{10,}/g, (match) => maskApiKey(match))
     // Mascara Bearer tokens
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1••••••••[TOKEN]')
     // Mascara JWT tokens genéricos (header.payload.signature)
@@ -103,13 +105,23 @@ export function assertSafeSupabaseKey(key: string | null | undefined): void {
     try {
       const parts = trimmed.split('.');
       if (parts.length >= 2) {
-        // Base64url decode do payload
+        // Base64url decode do payload com padding obrigatório
         const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const decoded = typeof atob !== 'undefined' 
-          ? atob(base64) 
-          : Buffer.from(base64, 'base64').toString('utf-8');
-        
-        if (decoded.includes('"role":"service_role"') || decoded.includes('"service_role"')) {
+        const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+        const decoded = typeof atob !== 'undefined'
+          ? atob(padded)
+          : Buffer.from(padded, 'base64').toString('utf-8');
+
+        let roleClaim: unknown;
+        try {
+          roleClaim = JSON.parse(decoded)?.role;
+        } catch {}
+
+        if (
+          roleClaim === 'service_role' ||
+          decoded.includes('"role":"service_role"') ||
+          decoded.includes('"service_role"')
+        ) {
           throw new Error(
             'ALERTA CRÍTICO DE SEGURANÇA: Token JWT com role "service_role" detectado! NUNCA utilize a chave de serviço no frontend. Utilize apenas a chave pública (anon/publishable) com RLS ativado.'
           );

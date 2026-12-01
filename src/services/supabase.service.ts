@@ -358,8 +358,9 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       const allRows: unknown[] = [];
       let from = 0;
       const pageSize = 1000;
+      const maxPages = 100;
 
-      while (true) {
+      for (let page = 0; page < maxPages; page++) {
         const { data, error } = await client
           .from('stores')
           .select('*')
@@ -575,7 +576,9 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       // 1. Exclui do banco de dados PostgreSQL
       const { error } = await client.from('meter_photos').delete().eq('id', id);
       if (error) {
+        if (error.code === 'PGRST205') this.isTableReady.set(false);
         console.warn('Erro ao excluir foto do banco Supabase:', error);
+        return false;
       }
 
       // 2. Exclui do Supabase Storage (se estiver armazenado no bucket)
@@ -593,23 +596,29 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   }
 
   /**
-   * Busca fotos de medidores do Supabase para um mês e utilidade
+   * Busca fotos de medidores do Supabase para um mês e utilidade.
+   * Retorna null em caso de falha de rede/banco para evitar apagar cache local indevidamente.
    */
-  async fetchMeterPhotos(type: string, month: string): Promise<Record<string, MeterPhotoRecord>> {
+  async fetchMeterPhotos(type: string, month: string): Promise<Record<string, MeterPhotoRecord> | null> {
     try {
       const client = this.getClient();
       const allRows: unknown[] = [];
       let from = 0;
       const pageSize = 1000;
+      const maxPages = 100;
 
-      while (true) {
+      for (let page = 0; page < maxPages; page++) {
         const { data, error } = await client.from('meter_photos')
           .select('*')
           .eq('type', type)
           .eq('month', month)
           .range(from, from + pageSize - 1);
 
-        if (error || !data || data.length === 0) break;
+        if (error) {
+          if (error.code === 'PGRST205') this.isTableReady.set(false);
+          return null;
+        }
+        if (!data || data.length === 0) break;
         allRows.push(...data);
         if (data.length < pageSize) break;
         from += pageSize;
@@ -636,7 +645,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       }
       return map;
     } catch {
-      return {};
+      return null;
     }
   }
 
@@ -649,8 +658,9 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       const allRows: unknown[] = [];
       let from = 0;
       const pageSize = 1000;
+      const maxPages = 100;
 
-      while (true) {
+      for (let page = 0; page < maxPages; page++) {
         const { data, error } = await client
           .from('bills')
           .select('*')
@@ -791,7 +801,11 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
   async syncOcrFeedback(entry: OcrFeedbackEntry): Promise<boolean> {
     try {
       const client = this.getClient();
-      const existing = await this.fetchOcrFeedbacks();
+      const { ok, entries: existing } = await this.fetchOcrFeedbacksWithStatus();
+      if (!ok) {
+        // Evita sobrescrever a lista na nuvem com apenas 1 item se a leitura falhou
+        return false;
+      }
       const map = new Map(existing.map(e => [e.id, e]));
       map.set(entry.id, entry);
       const updatedList = Array.from(map.values())
@@ -816,10 +830,7 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
     }
   }
 
-  /**
-   * Busca registros de conferência consolidados da equipe na nuvem (Supabase).
-   */
-  async fetchOcrFeedbacks(): Promise<OcrFeedbackEntry[]> {
+  private async fetchOcrFeedbacksWithStatus(): Promise<{ ok: boolean; entries: OcrFeedbackEntry[] }> {
     try {
       const client = this.getClient();
       const { data, error } = await client
@@ -828,14 +839,26 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         .eq('id', '__ocr_feedbacks_v1__')
         .maybeSingle();
 
-      if (!error && data && data.data && Array.isArray(data.data.entries)) {
-        return data.data.entries as OcrFeedbackEntry[];
+      if (error) {
+        return { ok: false, entries: [] };
       }
 
-      return [];
+      if (data && data.data && Array.isArray(data.data.entries)) {
+        return { ok: true, entries: data.data.entries as OcrFeedbackEntry[] };
+      }
+
+      return { ok: true, entries: [] };
     } catch {
-      return [];
+      return { ok: false, entries: [] };
     }
+  }
+
+  /**
+   * Busca registros de conferência consolidados da equipe na nuvem (Supabase).
+   */
+  async fetchOcrFeedbacks(): Promise<OcrFeedbackEntry[]> {
+    const res = await this.fetchOcrFeedbacksWithStatus();
+    return res.entries;
   }
 
   /**
