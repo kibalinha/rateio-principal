@@ -258,13 +258,20 @@ export class GeminiService {
         : 'gás (m³)';
     const ctxBlock = formatContextForPrompt(context);
 
-    return `OCR industrial para medidor de ${utilDesc}. Extraia a leitura numérica acumulada do mostrador principal.
-${ctxBlock ? ctxBlock + '\n' : ''}REGRAS:
-1. DÍGITOS VERMELHOS (só cor/fundo vermelho): em hidrômetro/gás mecânico, descarte dígitos vermelhos decimais (ex: preto "0142" + vermelho "8" => 142).
-2. PONTO/VÍRGULA NO DISPLAY: em medidor digital/elétrico, NUNCA descarte dígitos após "." ou "," — una tudo em inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).
-3. IGNORE série, ano, tensão (220V/380V), amperagem, código de barras. Rolete preto entre números => dígito menor já completado.
+    return `OCR industrial de precisão absoluta para medidor de ${utilDesc}. Extraia o valor numérico acumulado do mostrador principal.
+${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS:
+1. REGRA DE NÚMEROS VERMELHOS (CRÍTICA — APENAS COR FÍSICA VERMELHA):
+   - Em medidores mecânicos/analógicos de água (hidrômetros), gás ou energia com roletes coloridos, DESCARTE SEMPRE todos os dígitos com fundo VERMELHO, borda/moldura VERMELHA ou números impressos em VERMELHO (frações decimais à direita).
+   - NUNCA inclua nem concatene números vermelhos aos pretos!
+     * Ex: roletes pretos "0142" + vermelho "8" => reading: 142 (descarta o 8).
+     * Ex: roletes pretos "0452" + vermelhos "78" => reading: 452 (descarta o 78).
+     * Ex: roletes pretos "00186" + vermelhos "345" => reading: 186 (descarta o 345).
+   - Esta regra de descarte aplica-se EXCLUSIVAMENTE a dígitos de COR VERMELHA no mostrador.
+2. PONTO (.) OU VÍRGULA (,) NO DISPLAY (NÃO VERMELHOS):
+   - Em medidores de energia elétrica ou visores digitais LCD/LED sem dígitos vermelhos, NUNCA descarte dígitos após "." ou "," — una todos os dígitos em um único inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).
+3. IGNORE número de série, ano, modelo, tensão (220V/380V), amperagem e código de barras. Rolete preto entre dois números => dígito menor já completado.
 4. Responda APENAS JSON válido (sem markdown):
-{"reading":12345,"detectedDigits":"12345","meterType":"digital"|"analogico_rolete"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"curta (máx 10 palavras)"}
+{"reading":12345,"detectedDigits":"12345","meterType":"digital"|"analogico_rolete"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"curta (máx 12 palavras)"}
 Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
   }
 
@@ -436,11 +443,11 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
       }
     }
 
-    // Otimiza resolução (max 768px) e contraste exclusivamente para reduzir tokens de visão no OCR
+    // Otimiza resolução (max 768px) preservando cores originais para distinguir dígitos vermelhos dos pretos
     const optimizedDataUrl = await prepareOcrPayloadImage(sourceImage, {
       maxDimension: 768,
-      quality: 0.78,
-      enhanceContrast: true
+      quality: 0.80,
+      enhanceContrast: false
     });
 
     if (optimizedDataUrl.includes(';base64,')) {
