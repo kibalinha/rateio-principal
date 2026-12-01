@@ -16,6 +16,12 @@ import { UtilityType } from '../models';
 
 type ViewMode = 'annual' | 'monthly';
 
+function roundCurrency(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 @Component({
   selector: 'app-dashboard',
   standalone: true,
@@ -438,7 +444,9 @@ export class DashboardComponent {
     }
 
     // 1. Total Bill
-    const totalBill = (bill.costItems || []).reduce((acc: number, item: any) => acc + parsePtBrNumber(item?.value), 0);
+    const totalBill = roundCurrency(
+      (bill.costItems || []).reduce((acc: number, item: any) => acc + parsePtBrNumber(item?.value), 0)
+    );
     
     // 2. Total Input Consumption
     let totalConsumption = 0;
@@ -454,8 +462,7 @@ export class DashboardComponent {
 
     // 4. AC Consumption & Cost (Gás não possui AC)
     const acConsumption = type === 'gas' ? 0 : parsePtBrNumber(bill.acInput);
-    const acCost = calculateAirConditioningCost(acConsumption, unitPrice);
-    const isGasProportional = type === 'gas' && bill.gasAutoDistribute !== false;
+    const acCost = roundCurrency(calculateAirConditioningCost(acConsumption, unitPrice));
 
     // 5. Tenants Consumption and Cost (restrito às lojas cadastradas no mês quando houver lista mensal, evitando somar UUIDs órfãos)
     let tenantsConsumption = 0;
@@ -488,7 +495,10 @@ export class DashboardComponent {
            // Lojas fora do SAP têm seu valor e consumo transferidos para a Área Comum
            if (r && typeof r === 'object' && r.excludedFromBill) {
              excludedSapCount += 1;
-             excludedSapCost += (cons * unitPrice) + extraGas;
+             const rawOrig = r.originalCost !== undefined && r.originalCost !== null && !isNaN(Number(r.originalCost))
+               ? Number(r.originalCost)
+               : (cons * unitPrice) + extraGas;
+             excludedSapCost += rawOrig;
              return;
            }
 
@@ -501,7 +511,15 @@ export class DashboardComponent {
        });
     }
 
-    // 6. Common Area & Over-metering via ApportionmentEngineService (respeita gás proporcional e sobremedição)
+    tenantsCost = roundCurrency(tenantsCost);
+    excludedSapCost = roundCurrency(excludedSapCost);
+
+    // 6. Common Area & Over-metering via ApportionmentEngineService
+    // No gás automático, se houver loja fora do SAP com valor/consumo transferido, a Área Comum recebe a diferença
+    const hasExcludedGasTransfer =
+      excludedSapCount > 0 && (excludedSapCost > 0 || tenantsConsumption > 0);
+    const isGasProportional = type === 'gas' && bill.gasAutoDistribute !== false && !hasExcludedGasTransfer;
+
     const commonArea = calculateCommonArea(
       totalConsumption,
       totalBill,
