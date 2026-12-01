@@ -234,7 +234,7 @@ describe('API Proxy /api/ai', () => {
       }
     });
 
-    it('aceita modelo gemini-2.5-flash-lite no provedor gemini', async () => {
+    it('aceita modelo gemini-3.5-flash-lite no provedor gemini', async () => {
       let capturedUrl = '';
       globalThis.fetch = vi.fn(async (url: any) => {
         capturedUrl = String(url);
@@ -248,12 +248,12 @@ describe('API Proxy /api/ai', () => {
       const req: any = {
         method: 'POST',
         headers: { origin: 'https://app.vercel.app' },
-        body: { provider: 'gemini', model: 'gemini-2.5-flash-lite', payload: { contents: [] } },
+        body: { provider: 'gemini', model: 'gemini-3.5-flash-lite', payload: { contents: [] } },
       };
       const res = createMockRes();
       await handler(req, res);
 
-      expect(capturedUrl).toContain('gemini-2.5-flash-lite:generateContent');
+      expect(capturedUrl).toContain('gemini-3.5-flash-lite:generateContent');
       expect(res.statusCode).toBe(200);
     });
   });

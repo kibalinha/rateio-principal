@@ -18,8 +18,8 @@ export type { MeterOcrResult };
 export type OcrEngineProvider = 'qwen' | 'gemini' | 'openrouter';
 
 const AI_PROXY_URL = '/api/ai';
-const GEMINI_OCR_MODEL = 'gemini-2.5-flash-lite';
-const GEMINI_MAPPING_MODEL = 'gemini-2.5-flash';
+const GEMINI_OCR_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_MAPPING_MODEL = 'gemini-3.5-flash-lite';
 const OPENROUTER_OCR_MODEL = 'openrouter/free';
 const GROQ_OCR_MODEL = 'qwen/qwen3.8-27b';
 
@@ -57,7 +57,7 @@ export class GeminiService {
   }
 
   private markProviderCooldown(provider: OcrEngineProvider, status: number, errText: string): void {
-    if (status !== 429 && status !== 403 && status !== 401 && status !== 402) return;
+    if (status !== 429 && status !== 403 && status !== 401 && status !== 402 && status !== 404) return;
     let durationMs = status === 429 ? 10 * 60_000 : 15 * 60_000;
     // Se Groq/OpenRouter informar "try again in XmYs"
     const match = errText.match(/try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
@@ -645,7 +645,7 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
   }
 
   /**
-   * Extração de medidor com Google Gemini 2.5 Flash-Lite (custo-benefício máximo e baixa latência)
+   * Extração de medidor com Google Gemini 3.5 Flash-Lite (custo-benefício máximo e baixa latência)
    */
   async extractWithGemini(
     cleanBase64: string,
@@ -654,7 +654,7 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
     isFallback: boolean = false,
     context?: OcrReadingContext | null
   ): Promise<MeterOcrResult> {
-    const modelLabel = isFallback ? 'Gemini 2.5 Flash-Lite (Fallback)' : 'Gemini 2.5 Flash-Lite';
+    const modelLabel = isFallback ? 'Gemini 3.5 Flash-Lite (Fallback)' : 'Gemini 3.5 Flash-Lite';
     try {
       const prompt = this.buildCompactOcrPrompt(utilityType, context);
       const imagePart = {

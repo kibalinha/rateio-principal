@@ -70,7 +70,7 @@ import { MeterPhotoRecord } from '../models';
                 <span class="text-lg">⚡</span>
                 <div>
                   <p>{{ ocrModelLabel || 'IA' }} lendo mostrador...</p>
-                  <p class="text-[10px] text-indigo-300 font-normal">Processando com Groq / Gemini para alta precisão</p>
+                  <p class="text-[10px] text-indigo-300 font-normal">Processando com Gemini / OpenRouter / Groq para alta precisão</p>
                 </div>
               </div>
               <span class="text-[10px] bg-indigo-700 px-2 py-0.5 rounded font-mono">OCR ATIVO</span>
@@ -83,7 +83,7 @@ import { MeterPhotoRecord } from '../models';
                  [class]="fb.success ? 'bg-emerald-950/90 border-emerald-800 text-emerald-100' : 'bg-amber-950/90 border-amber-800 text-amber-100'">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="text-lg shrink-0">{{ fb.success ? (fb.provider === 'qwen' ? '⚡' : '🤖') : '⚠️' }}</span>
+                  <span class="text-lg shrink-0">{{ fb.success ? (fb.provider === 'qwen' ? '⚡' : fb.provider === 'openrouter' ? '🌐' : '🤖') : '⚠️' }}</span>
                   <div>
                     <p class="font-bold leading-tight">{{ fb.message }}</p>
                     @if (fb.explanation) {
@@ -150,23 +150,29 @@ import { MeterPhotoRecord } from '../models';
                     <span class="animate-spin text-sm">⏳</span>
                     <span>Processando imagem...</span>
                   } @else {
-                    <span class="text-base">⚡</span>
-                    <span>Ler com Qwen 3.8 27B (Groq) • Fallback Gemini</span>
+                    <span class="text-base">🤖</span>
+                    <span>Ler com IA (Gemini 3.5 • OpenRouter • Qwen)</span>
                   }
                 </button>
 
-                <div class="grid grid-cols-2 gap-2 text-[11px]">
-                  <button type="button"
-                    (click)="runOcr.emit({ storeId: photo.storeId, provider: 'qwen' })"
-                    [disabled]="isReadingOcr === photo.storeId"
-                    class="py-1.5 px-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors">
-                    <span>⚡ Apenas Qwen</span>
-                  </button>
+                <div class="grid grid-cols-3 gap-1.5 text-[11px]">
                   <button type="button"
                     (click)="runOcr.emit({ storeId: photo.storeId, provider: 'gemini' })"
                     [disabled]="isReadingOcr === photo.storeId"
                     class="py-1.5 px-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors">
-                    <span>🤖 Verificar com Gemini</span>
+                    <span>🤖 Gemini</span>
+                  </button>
+                  <button type="button"
+                    (click)="runOcr.emit({ storeId: photo.storeId, provider: 'openrouter' })"
+                    [disabled]="isReadingOcr === photo.storeId"
+                    class="py-1.5 px-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors">
+                    <span>🌐 OpenRouter</span>
+                  </button>
+                  <button type="button"
+                    (click)="runOcr.emit({ storeId: photo.storeId, provider: 'qwen' })"
+                    [disabled]="isReadingOcr === photo.storeId"
+                    class="py-1.5 px-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors">
+                    <span>⚡ Qwen</span>
                   </button>
                 </div>
               </div>
@@ -261,7 +267,7 @@ export class MeterPhotoModalComponent implements OnChanges {
   @Output() close = new EventEmitter<void>();
   @Output() download = new EventEmitter<MeterPhotoRecord>();
   @Output() syncPhoto = new EventEmitter<MeterPhotoRecord>();
-  @Output() runOcr = new EventEmitter<{ storeId: string; provider: 'auto' | 'qwen' | 'gemini' }>();
+  @Output() runOcr = new EventEmitter<{ storeId: string; provider: 'auto' | 'qwen' | 'gemini' | 'openrouter' }>();
   @Output() openVoucher = new EventEmitter<string>();
   @Output() replacePhoto = new EventEmitter<{ event: Event; photo: MeterPhotoRecord }>();
   @Output() deletePhoto = new EventEmitter<MeterPhotoRecord>();

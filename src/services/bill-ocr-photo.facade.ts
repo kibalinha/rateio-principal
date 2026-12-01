@@ -102,7 +102,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
   // --- OCR DUAL-ENGINE STATE ---
   readonly isReadingOcr = signal<string | null>(null);
-  readonly ocrCurrentModelLabel = signal<string>('Gemini 2.5 Flash-Lite');
+  readonly ocrCurrentModelLabel = signal<string>('Gemini 3.5 Flash-Lite');
   readonly ocrFeedback = signal<Record<string, OcrFeedbackItem>>({});
   readonly ocrPending = signal<Record<string, OcrPendingConfirmation>>({});
   readonly showOcrQuality = signal<boolean>(false);
