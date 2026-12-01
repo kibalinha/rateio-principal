@@ -8,19 +8,14 @@ import {
   calculateAirConditioningCost,
   calculateCommonArea,
   calculateUnitPrice,
-  parsePtBrNumber
+  parsePtBrNumber,
+  roundCurrency
 } from '../services/apportionment-engine.service';
 import { ThemeService } from '../services/theme.service';
 
 import { UtilityType } from '../models';
 
 type ViewMode = 'annual' | 'monthly';
-
-function roundCurrency(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  const rounded = Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
 
 @Component({
   selector: 'app-dashboard',
