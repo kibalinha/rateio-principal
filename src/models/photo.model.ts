@@ -23,7 +23,7 @@ export interface MeterOcrResult {
   confidence: 'high' | 'medium' | 'low';
   explanation?: string;
   error?: string;
-  provider: 'qwen' | 'gemini' | 'none';
+  provider: 'qwen' | 'gemini' | 'openrouter' | 'none';
   modelName: string;
   fallbackUsed?: boolean;
   dualCheck?: DualCheckResult;
@@ -52,7 +52,7 @@ export interface OcrPendingConfirmation {
   detectedDigits?: string | null;
   meterType?: string;
   confidence: 'high' | 'medium' | 'low';
-  provider: 'qwen' | 'gemini' | 'none';
+  provider: 'qwen' | 'gemini' | 'openrouter' | 'none';
   modelName: string;
   fallbackUsed?: boolean;
   dualCheck?: DualCheckResult;
@@ -71,7 +71,7 @@ export interface OcrFeedbackEntry {
   detectedDigits?: string | null;
   meterType?: string;
   confidence: 'high' | 'medium' | 'low';
-  provider: 'qwen' | 'gemini' | 'none';
+  provider: 'qwen' | 'gemini' | 'openrouter' | 'none';
   modelName: string;
   fallbackUsed?: boolean;
   confirmedAt: string; // ISO

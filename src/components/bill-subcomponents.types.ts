@@ -64,7 +64,7 @@ export interface OcrFeedbackItem {
   reading?: number | null;
   confidence?: string;
   explanation?: string;
-  provider?: 'qwen' | 'gemini' | 'none';
+  provider?: 'qwen' | 'gemini' | 'openrouter' | 'none';
   modelName?: string;
   fallbackUsed?: boolean;
 }

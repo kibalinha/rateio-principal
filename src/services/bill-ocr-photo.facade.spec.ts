@@ -414,7 +414,7 @@ describe('BillOcrPhotoFacade', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockGemini.saveApiKeys).toHaveBeenCalledWith('gsk_new_key', '');
+    expect(mockGemini.saveApiKeys).toHaveBeenCalledWith('gsk_new_key', '', '');
     expect(facade.showAiKeyModal()).toBe(false);
     expect(mockGemini.extractWithDualCheck).toHaveBeenCalledTimes(1);
   });

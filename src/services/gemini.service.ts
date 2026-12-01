@@ -12,10 +12,16 @@ import {
   SpreadsheetMappingSchema,
 } from '../models/schemas/ai.schema';
 import { formatContextForPrompt } from './ocr-context';
+import { prepareOcrPayloadImage } from './ocr-image-processor';
 
 export type { MeterOcrResult };
+export type OcrEngineProvider = 'qwen' | 'gemini' | 'openrouter';
 
 const AI_PROXY_URL = '/api/ai';
+const GEMINI_OCR_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_MAPPING_MODEL = 'gemini-2.5-flash';
+const OPENROUTER_OCR_MODEL = 'openrouter/free';
+const GROQ_OCR_MODEL = 'qwen/qwen3.8-27b';
 
 /**
  * Chaves de IA NUNCA são embutidas no bundle. Por padrão todas as chamadas passam
@@ -34,9 +40,39 @@ export class GeminiService {
     }
   })();
 
+  private cooldownUntil: Record<OcrEngineProvider, number> = {
+    gemini: 0,
+    openrouter: 0,
+    qwen: 0
+  };
+
   constructor() { }
 
-  private getLocalKey(name: 'gemini_api_key' | 'groq_api_key'): string {
+  isProviderInCooldown(provider: OcrEngineProvider): boolean {
+    return Date.now() < (this.cooldownUntil[provider] || 0);
+  }
+
+  clearProviderCooldowns(): void {
+    this.cooldownUntil = { gemini: 0, openrouter: 0, qwen: 0 };
+  }
+
+  private markProviderCooldown(provider: OcrEngineProvider, status: number, errText: string): void {
+    if (status !== 429 && status !== 403 && status !== 401 && status !== 402) return;
+    let durationMs = status === 429 ? 10 * 60_000 : 15 * 60_000;
+    // Se Groq/OpenRouter informar "try again in XmYs"
+    const match = errText.match(/try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
+    if (match) {
+      const mins = Number(match[1] || 0);
+      const secs = Number(match[2] || 0);
+      const parsedMs = (mins * 60 + secs) * 1000;
+      if (Number.isFinite(parsedMs) && parsedMs > 0) {
+        durationMs = Math.min(30 * 60_000, Math.max(30_000, parsedMs));
+      }
+    }
+    this.cooldownUntil[provider] = Date.now() + durationMs;
+  }
+
+  private getLocalKey(name: 'gemini_api_key' | 'groq_api_key' | 'openrouter_api_key'): string {
     if (typeof localStorage === 'undefined') return '';
     try {
       return localStorage.getItem(name) || '';
@@ -61,6 +97,10 @@ export class GeminiService {
     return this.getLocalKey('gemini_api_key');
   }
 
+  getSavedOpenRouterKey(): string {
+    return this.getLocalKey('openrouter_api_key');
+  }
+
   getMaskedGroqKey(): string {
     return this.sanitizer.maskKey(this.getSavedGroqKey());
   }
@@ -69,9 +109,13 @@ export class GeminiService {
     return this.sanitizer.maskKey(this.getSavedGeminiKey());
   }
 
-  saveApiKeys(groqKey?: string, geminiKey?: string) {
+  getMaskedOpenRouterKey(): string {
+    return this.sanitizer.maskKey(this.getSavedOpenRouterKey());
+  }
+
+  saveApiKeys(groqKey?: string, geminiKey?: string, openRouterKey?: string) {
     if (typeof localStorage === 'undefined') return;
-    const apply = (provider: 'groq' | 'gemini', storageKey: string, raw?: string) => {
+    const apply = (provider: 'groq' | 'gemini' | 'openrouter', storageKey: string, raw?: string) => {
       if (raw === undefined) return;
       const trimmed = raw.trim();
       if (!trimmed) {
@@ -88,6 +132,8 @@ export class GeminiService {
     };
     apply('groq', 'groq_api_key', groqKey);
     apply('gemini', 'gemini_api_key', geminiKey);
+    apply('openrouter', 'openrouter_api_key', openRouterKey);
+    this.clearProviderCooldowns();
   }
 
   /** Chamada Groq (formato OpenAI chat/completions). Retorna o envelope validado da resposta. */
@@ -108,6 +154,7 @@ export class GeminiService {
         });
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
+      this.markProviderCooldown('qwen', response.status, errText);
       throw new Error(`Groq HTTP ${response.status}: ${this.sanitizer.sanitize(errText.slice(0, 500))}`);
     }
     let raw: unknown;
@@ -115,6 +162,41 @@ export class GeminiService {
       raw = await response.json();
     } catch {
       throw new Error('Groq retornou resposta inválida (não-JSON).');
+    }
+    const parsed = GroqChatCompletionSchema.safeParse(raw);
+    return parsed.success ? parsed.data : {};
+  }
+
+  /** Chamada OpenRouter (formato OpenAI chat/completions). */
+  private async callOpenRouter(model: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<GroqChatCompletionResponse> {
+    const localKey = this.getSavedOpenRouterKey();
+    const response = localKey
+      ? await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${localKey}`,
+            'Content-Type': 'application/json',
+            'X-Title': 'Shopping Rateio OCR'
+          },
+          body: JSON.stringify({ ...payload, model }),
+          signal
+        })
+      : await fetch(AI_PROXY_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: 'openrouter', model, payload }),
+          signal
+        });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      this.markProviderCooldown('openrouter', response.status, errText);
+      throw new Error(`OpenRouter HTTP ${response.status}: ${this.sanitizer.sanitize(errText.slice(0, 500))}`);
+    }
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      throw new Error('OpenRouter retornou resposta inválida (não-JSON).');
     }
     const parsed = GroqChatCompletionSchema.safeParse(raw);
     return parsed.success ? parsed.data : {};
@@ -146,6 +228,7 @@ export class GeminiService {
         });
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
+      this.markProviderCooldown('gemini', response.status, errText);
       throw new Error(`Gemini HTTP ${response.status}: ${this.sanitizer.sanitize(errText.slice(0, 500))}`);
     }
     let raw: unknown;
@@ -162,13 +245,138 @@ export class GeminiService {
   }
 
   /**
+   * Prompt compacto de OCR (~65% menos tokens que a versão anterior, preservando todas as regras críticas).
+   */
+  private buildCompactOcrPrompt(utilityType: string, context?: OcrReadingContext | null): string {
+    const utilDesc = utilityType === 'luz'
+      ? 'energia elétrica (kWh)'
+      : utilityType === 'agua'
+        ? 'água/hidrômetro (m³)'
+        : 'gás (m³)';
+    const ctxBlock = formatContextForPrompt(context);
+
+    return `OCR industrial para medidor de ${utilDesc}. Extraia a leitura numérica acumulada do mostrador principal.
+${ctxBlock ? ctxBlock + '\n' : ''}REGRAS:
+1. DÍGITOS VERMELHOS (só cor/fundo vermelho): em hidrômetro/gás mecânico, descarte dígitos vermelhos decimais (ex: preto "0142" + vermelho "8" => 142).
+2. PONTO/VÍRGULA NO DISPLAY: em medidor digital/elétrico, NUNCA descarte dígitos após "." ou "," — una tudo em inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).
+3. IGNORE série, ano, tensão (220V/380V), amperagem, código de barras. Rolete preto entre números => dígito menor já completado.
+4. Responda APENAS JSON válido (sem markdown):
+{"reading":12345,"detectedDigits":"12345","meterType":"digital"|"analogico_rolete"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"curta (máx 10 palavras)"}
+Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
+  }
+
+  /**
+   * Valida se a leitura extraída é coerente com o contexto histórico para evitar chamadas duplas desnecessárias.
+   */
+  private isReadingSane(reading: number | null, context?: OcrReadingContext | null): boolean {
+    if (reading === null || !Number.isFinite(reading) || reading < 0) return false;
+    if (!context) return true;
+
+    if (typeof context.expectedIntDigits === 'number' && context.expectedIntDigits >= 2) {
+      const digits = Math.floor(Math.abs(reading)).toString().length;
+      if (Math.abs(digits - context.expectedIntDigits) > 1) return false;
+    }
+
+    if (typeof context.previousReading === 'number' && context.previousReading > 0) {
+      // Leitura menor que a anterior (sem virada óbvia) merece dupla checagem
+      if (reading < context.previousReading) return false;
+    }
+
+    return true;
+  }
+
+  private parseOcrModelOutput(
+    rawText: string,
+    provider: OcrEngineProvider,
+    modelName: string,
+    fallbackUsed: boolean
+  ): MeterOcrResult {
+    const cleanJson = rawText.replace(/```json/gi, '').replace(/```/gi, '').trim();
+    try {
+      const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
+      const rawParsed: unknown = JSON.parse(jsonMatch ? jsonMatch[0] : cleanJson);
+      const validated = OcrRawResponseSchema.safeParse(rawParsed);
+      if (validated.success) {
+        const parsed = validated.data;
+        const num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
+        const detectedDigits = parsed.detectedDigits != null
+          ? String(parsed.detectedDigits)
+          : (num !== null ? String(num) : null);
+
+        return {
+          success: num !== null,
+          reading: num,
+          detectedDigits,
+          meterType: parsed.meterType || 'indeterminado',
+          confidence: parsed.confidence || (num !== null ? 'medium' : 'low'),
+          explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída (${modelName}).` : 'Leitura não identificada.'),
+          provider,
+          modelName,
+          fallbackUsed
+        };
+      }
+    } catch {
+      // Cai para extração por regex abaixo
+    }
+
+    const numMatch = rawText.match(/(\d{2,8}(?:[.,]\d{1,3})?)/);
+    if (numMatch) {
+      const val = this.parseOcrNumber(numMatch[1]);
+      if (val !== null) {
+        return {
+          success: true,
+          reading: val,
+          detectedDigits: numMatch[1],
+          meterType: 'indeterminado',
+          confidence: 'medium',
+          explanation: `Leitura aproximada detectada (${modelName}): ${val}`,
+          provider,
+          modelName,
+          fallbackUsed
+        };
+      }
+    }
+
+    return {
+      success: false,
+      reading: null,
+      confidence: 'low',
+      error: `Não foi possível interpretar a resposta de ${modelName}.`,
+      provider,
+      modelName,
+      fallbackUsed
+    };
+  }
+
+  private async runProviderOcr(
+    provider: OcrEngineProvider,
+    cleanBase64: string,
+    mimeType: string,
+    utilityType: string,
+    isFallback: boolean,
+    context?: OcrReadingContext | null
+  ): Promise<MeterOcrResult> {
+    if (provider === 'gemini') {
+      return this.extractWithGemini(cleanBase64, mimeType, utilityType, isFallback, context);
+    }
+    if (provider === 'openrouter') {
+      return this.extractWithOpenRouter(cleanBase64, mimeType, utilityType, isFallback, context);
+    }
+    return this.extractWithQwen(cleanBase64, mimeType, utilityType, isFallback, context);
+  }
+
+  /**
    * Extrai a leitura numérica de consumo de um medidor.
-   * ESTRATÉGIA: Prioriza Qwen 3.8 27B (Groq ultra-rápido) -> caso falhe ou não detecte, usa Gemini 3.8 Flash como fallback.
+   * ESTRATÉGIA MULTI-PROVEDOR:
+   * 1º Gemini 2.5 Flash-Lite (melhor custo-benefício/velocidade)
+   * 2º OpenRouter (openrouter/free)
+   * 3º Qwen 3.8 27B (Groq)
+   * Respeita cooldown automático em erros 429/403 para não desperdiçar tempo/requisições.
    */
   async extractMeterReading(
     imageBase64: string,
     utilityType: string = 'luz',
-    forceProvider?: 'qwen' | 'gemini',
+    forceProvider?: OcrEngineProvider,
     context?: OcrReadingContext | null
   ): Promise<MeterOcrResult> {
     if (!imageBase64) {
@@ -182,6 +390,7 @@ export class GeminiService {
       };
     }
 
+    let sourceImage = imageBase64;
     let cleanBase64 = imageBase64;
     let mimeType = 'image/jpeg';
 
@@ -207,6 +416,7 @@ export class GeminiService {
           binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
         }
         cleanBase64 = btoa(binary);
+        sourceImage = `data:${mimeType};base64,${cleanBase64}`;
       } catch (fetchErr: unknown) {
         console.error('Erro ao baixar foto da nuvem para OCR:', this.sanitizer.sanitizeError(fetchErr));
         const errMessage = this.sanitizer.sanitizeError(fetchErr) || 'Falha de rede';
@@ -221,55 +431,61 @@ export class GeminiService {
       } finally {
         clearTimeout(fetchTimeout);
       }
-    } else if (imageBase64.includes(';base64,')) {
-      const parts = imageBase64.split(';base64,');
+    }
+
+    // Otimiza resolução (max 768px) e contraste exclusivamente para reduzir tokens de visão no OCR
+    const optimizedDataUrl = await prepareOcrPayloadImage(sourceImage, {
+      maxDimension: 768,
+      quality: 0.78,
+      enhanceContrast: true
+    });
+
+    if (optimizedDataUrl.includes(';base64,')) {
+      const parts = optimizedDataUrl.split(';base64,');
       const mimeMatch = parts[0].match(/data:([^;]+)/);
       if (mimeMatch) {
         mimeType = mimeMatch[1];
       }
       cleanBase64 = parts[1];
+    } else if (!sourceImage.startsWith('http')) {
+      cleanBase64 = optimizedDataUrl;
     }
 
-    // Se forçou Gemini, prioriza Gemini (com fallback para Qwen se falhar e não for estrito)
-    if (forceProvider === 'gemini') {
-      try {
-        const gemResult = await this.extractWithGemini(cleanBase64, mimeType, utilityType, false, context);
-        if (gemResult.success && gemResult.reading !== null) return gemResult;
-        console.warn('[OCR Pipeline] Gemini não detectou leitura. Acionando Fallback Qwen 3.8 27B...');
-        return await this.extractWithQwen(cleanBase64, mimeType, utilityType, context);
-      } catch {
-        return await this.extractWithQwen(cleanBase64, mimeType, utilityType, context);
+    const defaultChain: OcrEngineProvider[] = ['gemini', 'openrouter', 'qwen'];
+    const orderedProviders: OcrEngineProvider[] = forceProvider
+      ? [forceProvider, ...defaultChain.filter(p => p !== forceProvider)]
+      : defaultChain;
+
+    // Prioriza provedores fora de cooldown; se todos estiverem em cooldown, tenta na ordem padrão mesmo assim
+    const healthy = orderedProviders.filter(p => !this.isProviderInCooldown(p));
+    const candidates = healthy.length > 0 ? healthy : orderedProviders;
+
+    let lastResult: MeterOcrResult | null = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const provider = candidates[i];
+      const isFallback = i > 0;
+      const result = await this.runProviderOcr(provider, cleanBase64, mimeType, utilityType, isFallback, context);
+      if (result.success && result.reading !== null) {
+        return result;
       }
+      lastResult = result;
+      // Se foi forçado um provedor específico em modo estrito e não há outro saudável, ainda tenta fallback se falhou
     }
 
-    // Se forçou especificamente Qwen
-    if (forceProvider === 'qwen') {
-      return await this.extractWithQwen(cleanBase64, mimeType, utilityType, context);
-    }
-
-    // FLUXO PADRÃO: 1º Qwen 3.8 27B (Groq) -> 2º Fallback Gemini 3.8 Flash
-    try {
-      console.log('[OCR Pipeline] Tentativa 1: Executando OCR com Qwen 3.8 27B (Groq)...');
-      const qwenResult = await this.extractWithQwen(cleanBase64, mimeType, utilityType, context);
-
-      if (qwenResult.success && qwenResult.reading !== null) {
-        console.log('[OCR Pipeline] Sucesso com Qwen 3.8 27B:', qwenResult.reading);
-        return qwenResult;
-      }
-
-      console.warn('[OCR Pipeline] Qwen não identificou leitura válida ou retornou erro. Acionando Fallback Gemini 3.8 Flash...');
-      const geminiResult = await this.extractWithGemini(cleanBase64, mimeType, utilityType, true, context);
-      return geminiResult;
-    } catch (err) {
-      console.error('[OCR Pipeline] Erro no Qwen 3.8 27B, acionando Gemini 3.8 Flash Fallback...', err);
-      return await this.extractWithGemini(cleanBase64, mimeType, utilityType, true, context);
-    }
+    return lastResult || {
+      success: false,
+      reading: null,
+      confidence: 'low',
+      error: 'Todos os provedores de OCR falharam.',
+      provider: 'none',
+      modelName: 'None'
+    };
   }
 
   /**
-   * Executa dupla checagem (Consenso) comparando Qwen e Gemini na mesma foto.
-   * Se ambos concordarem, a confiança é elevada para 'high'.
-   * Se divergirem, alerta o usuário com os dois valores para conferência rápida.
+   * Executa dupla checagem (Consenso) somente quando necessário:
+   * - Pula a 2ª chamada se confidence === 'high', OU se confidence === 'medium' e a leitura passa na validação de sanidade.
+   * - Reduz drasticamente o consumo de tokens em lotes e capturas normais.
    */
   async extractWithDualCheck(
     imageBase64: string,
@@ -281,34 +497,38 @@ export class GeminiService {
       return primary;
     }
 
-    // Otimização crucial para Mobile: se a leitura já veio com Alta Confiança,
-    // não gasta mais 15s de rede móvel fazendo uma segunda chamada desnecessária!
-    if (primary.confidence === 'high') {
+    const sane = this.isReadingSane(primary.reading, context);
+    if (primary.confidence === 'high' || (primary.confidence === 'medium' && sane)) {
       return primary;
     }
 
-    // Identifica o segundo motor para cross-validation
-    const secondaryProvider = primary.provider === 'qwen' ? 'gemini' : 'qwen';
+    // Identifica o segundo motor saudável para cross-validation
+    const order: OcrEngineProvider[] = ['gemini', 'openrouter', 'qwen'];
+    const secondaryProvider = order.find(p => p !== primary.provider && !this.isProviderInCooldown(p));
+    if (!secondaryProvider) {
+      return primary;
+    }
+
     try {
       const secondary = await this.extractMeterReading(imageBase64, utilityType, secondaryProvider, context);
 
       if (secondary.success && secondary.reading !== null) {
         const agreement = Math.abs(primary.reading - secondary.reading) < 0.001;
-        const qwenVal = primary.provider === 'qwen' ? primary.reading : secondary.reading;
-        const geminiVal = primary.provider === 'gemini' ? primary.reading : secondary.reading;
+        const qwenVal = primary.provider === 'qwen' ? primary.reading : (secondary.provider === 'qwen' ? secondary.reading : null);
+        const geminiVal = primary.provider === 'gemini' ? primary.reading : (secondary.provider === 'gemini' ? secondary.reading : null);
 
         return {
           ...primary,
           confidence: agreement ? 'high' : 'medium',
           explanation: agreement
-            ? `✓ Consenso confirmado: Qwen e Gemini concordam com ${primary.reading}.`
-            : `⚠️ Atenção: Qwen leu ${qwenVal} e Gemini leu ${geminiVal}. Confira no mostrador!`,
+            ? `✓ Consenso confirmado: ${primary.modelName} e ${secondary.modelName} concordam com ${primary.reading}.`
+            : `⚠️ Atenção: ${primary.modelName} leu ${primary.reading} e ${secondary.modelName} leu ${secondary.reading}. Confira no mostrador!`,
           dualCheck: {
             performed: true,
             qwenValue: qwenVal,
             geminiValue: geminiVal,
             agreement,
-            divergenceNotice: agreement ? undefined : `Qwen: ${qwenVal} | Gemini: ${geminiVal}`
+            divergenceNotice: agreement ? undefined : `${primary.modelName}: ${primary.reading} | ${secondary.modelName}: ${secondary.reading}`
           }
         };
       }
@@ -322,104 +542,40 @@ export class GeminiService {
   /**
    * Extração de medidor com Qwen 3.8 27B via Groq API
    */
-  async extractWithQwen(cleanBase64: string, mimeType: string, utilityType: string, context?: OcrReadingContext | null): Promise<MeterOcrResult> {
-    const utilDesc = utilityType === 'luz'
-      ? 'energia elétrica (kWh)'
-      : utilityType === 'agua'
-        ? 'água / hidrômetro (m³)'
-        : 'gás canalizado (m³)';
-
-    const prompt = `
-Você é um leitor óptico (OCR) industrial de precisão absoluta para medidores de ${utilDesc} em shopping centers.
-Analise a foto deste medidor (relógio analógico de roletes mecânicos ou visor digital LCD/LED).
-
-OBJETIVO:
-Identificar e extrair o valor numérico acumulado atual de consumo no mostrador principal.
-${formatContextForPrompt(context) ? '\n' + formatContextForPrompt(context) + '\n' : ''}
-REGRAS OBRIGATÓRIAS DE LEITURA E FORMATAÇÃO:
-1. REGRA DE NÚMEROS VERMELHOS (APENAS COR FÍSICA VERMELHA):
-   • Em medidores mecânicos/analógicos de água (hidrômetros) ou gás com roletes coloridos, descarte APENAS os dígitos que tiverem fundo VERMELHO ou números impressos em VERMELHO (frações decimais).
-   • NUNCA concatene os números vermelhos aos pretos!
-     - Exemplo 1: Se o medidor tem roletes pretos "0142" e rolete vermelho "8", a leitura correta é 142 (o dígito vermelho é descartado).
-     - Exemplo 2: Se o medidor tem roletes pretos "0452" e roletes vermelhos "78", a leitura correta é 452.
-   • A regra de descarte aplica-se EXCLUSIVAMENTE a números com COR VERMELHA no mostrador!
-
-2. REGRA CRÍTICA PARA PONTO (.) OU VÍRGULA (,) NO MOSTRADOR (EX: 456.567):
-   • Em medidores de energia elétrica ou visores digitais LCD/LED, números exibidos com ponto ou vírgula (como "456.567", "456,567" ou "123.456") NÃO são frações descartáveis!
-   • NUNCA descarte números após o ponto ou vírgula!
-   • Considere sempre o VALOR INTEIRO COMPLETO (unificando todos os dígitos):
-     - Se o mostrador exibir "456.567", a leitura DEVE ser 456567 (NUNCA descarte o 567 e NUNCA retorne 456).
-     - Se o mostrador exibir "456,567", a leitura DEVE ser 456567.
-     - Se o mostrador exibir "1.510", a leitura DEVE ser 1510.
-     - Se o mostrador exibir "000456.567", a leitura DEVE ser 456567.
-   • O campo "reading" DEVE ser o número inteiro puro (exemplo: 456567 ou 1510).
-
-3. IGNORE número de série, ano, modelo, tensão (ex: 220V, 380V), amperagem ou código de barras.
-
-4. Se o rolete mecânico preto estiver entre dois números, use o dígito mais baixo já completado.
-
-5. Responda ESTRITAMENTE em formato JSON com esta estrutura:
-{
-  "reading": 12345,
-  "detectedDigits": "12345",
-  "meterType": "digital" | "analogico_rolete" | "analogico_ponteiro" | "indeterminado",
-  "confidence": "high" | "medium" | "low",
-  "explanation": "Leitura dos dígitos pretos inteiros: 12345 (números vermelhos decimais descartados)"
-}
-
-Se o visor estiver ilegível, escuro ou sem medidor visível:
-{
-  "reading": null,
-  "detectedDigits": null,
-  "meterType": "indeterminado",
-  "confidence": "low",
-  "explanation": "Visor do medidor ilegível ou não detectado na foto"
-}
-`;
-
+  async extractWithQwen(
+    cleanBase64: string,
+    mimeType: string,
+    utilityType: string,
+    isFallbackOrContext?: boolean | OcrReadingContext | null,
+    maybeContext?: OcrReadingContext | null
+  ): Promise<MeterOcrResult> {
+    const isFallback = typeof isFallbackOrContext === 'boolean' ? isFallbackOrContext : false;
+    const context = typeof isFallbackOrContext === 'boolean' ? maybeContext : isFallbackOrContext;
+    const prompt = this.buildCompactOcrPrompt(utilityType, context);
     const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
+    const modelLabel = isFallback ? 'Qwen 3.8 27B (Groq Fallback)' : 'Qwen 3.8 27B (Groq)';
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 22000); // 22s timeout resiliente para redes móveis 3G/4G/5G
+    const timeout = setTimeout(() => controller.abort(), 22000);
 
     try {
-      const data = await this.callGroq('qwen/qwen3.8-27b', {
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: prompt },
-                { type: 'image_url', image_url: { url: dataUrl } }
-              ]
-            }
-          ],
-          response_format: { type: 'json_object' },
-          temperature: 0.1,
-          max_tokens: 300
-        }, controller.signal);
+      const data = await this.callGroq(GROQ_OCR_MODEL, {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0,
+        max_tokens: 180
+      }, controller.signal);
 
       const content = data.choices?.[0]?.message?.content || '{}';
-      const cleanJson = content.replace(/```json/gi, '').replace(/```/gi, '').trim();
-      const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
-      const rawParsed: unknown = JSON.parse(jsonMatch ? jsonMatch[0] : cleanJson);
-      const validated = OcrRawResponseSchema.safeParse(rawParsed);
-      const parsed: OcrRawResponse = validated.success ? validated.data : {};
-
-      const num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
-      const detectedDigits = parsed.detectedDigits != null ? String(parsed.detectedDigits) : (num !== null ? String(num) : null);
-
-      return {
-        success: num !== null,
-        reading: num,
-        detectedDigits,
-        meterType: parsed.meterType || 'indeterminado',
-        confidence: parsed.confidence || (num !== null ? 'high' : 'low'),
-        explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída com Qwen 3.8 27B.` : 'Leitura não identificada.'),
-        provider: 'qwen',
-        modelName: 'Qwen 3.8 27B (Groq)',
-        fallbackUsed: false
-      };
-
+      return this.parseOcrModelOutput(content, 'qwen', modelLabel, isFallback);
     } catch (error: unknown) {
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('warn', 'OCR Groq', 'Falha na chamada ao Qwen 3.8 27B:', sanitizedErr);
@@ -429,8 +585,8 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
         confidence: 'low',
         error: sanitizedErr || 'Falha ao processar com Qwen 3.8 27B.',
         provider: 'qwen',
-        modelName: 'Qwen 3.8 27B (Groq)',
-        fallbackUsed: false
+        modelName: modelLabel,
+        fallbackUsed: isFallback
       };
     } finally {
       clearTimeout(timeout);
@@ -438,7 +594,58 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
   }
 
   /**
-   * Extração de medidor com Google Gemini 3.8 Flash (Fallback ou Verificação)
+   * Extração de medidor com OpenRouter (roteador openrouter/free)
+   */
+  async extractWithOpenRouter(
+    cleanBase64: string,
+    mimeType: string,
+    utilityType: string,
+    isFallback: boolean = false,
+    context?: OcrReadingContext | null
+  ): Promise<MeterOcrResult> {
+    const prompt = this.buildCompactOcrPrompt(utilityType, context);
+    const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
+    const modelLabel = isFallback ? 'OpenRouter Free (Fallback)' : 'OpenRouter Free';
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 22000);
+
+    try {
+      const data = await this.callOpenRouter(OPENROUTER_OCR_MODEL, {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }
+        ],
+        temperature: 0,
+        max_tokens: 180
+      }, controller.signal);
+
+      const content = data.choices?.[0]?.message?.content || '{}';
+      return this.parseOcrModelOutput(content, 'openrouter', modelLabel, isFallback);
+    } catch (error: unknown) {
+      const sanitizedErr = this.sanitizer.sanitizeError(error);
+      this.sanitizer.safeLog('warn', 'OCR OpenRouter', 'Falha na chamada ao OpenRouter Free:', sanitizedErr);
+      return {
+        success: false,
+        reading: null,
+        confidence: 'low',
+        error: sanitizedErr || 'Falha ao processar com OpenRouter Free.',
+        provider: 'openrouter',
+        modelName: modelLabel,
+        fallbackUsed: isFallback
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * Extração de medidor com Google Gemini 2.5 Flash-Lite (custo-benefício máximo e baixa latência)
    */
   async extractWithGemini(
     cleanBase64: string,
@@ -447,138 +654,37 @@ Se o visor estiver ilegível, escuro ou sem medidor visível:
     isFallback: boolean = false,
     context?: OcrReadingContext | null
   ): Promise<MeterOcrResult> {
+    const modelLabel = isFallback ? 'Gemini 2.5 Flash-Lite (Fallback)' : 'Gemini 2.5 Flash-Lite';
     try {
-      const utilDesc = utilityType === 'luz'
-        ? 'energia elétrica (kWh)'
-        : utilityType === 'agua'
-          ? 'água / hidrômetro (m³)'
-          : 'gás canalizado (m³)';
-
-      const prompt = `
-Você é um leitor óptico (OCR) industrial de alta precisão para medidores de ${utilDesc} em shopping centers.
-Analise a imagem deste medidor (relógio analógico de roletes, ponteiros ou display digital LCD/LED).
-
-OBJETIVO PRINCIPAL:
-Identificar e extrair com máxima acurácia o número atual acumulado de consumo exibido no mostrador principal.
-${formatContextForPrompt(context) ? '\n' + formatContextForPrompt(context) + '\n' : ''}
-REGRAS OBRIGATÓRIAS DE LEITURA E FORMATAÇÃO:
-1. REGRA DE NÚMEROS VERMELHOS (APENAS COR FÍSICA VERMELHA):
-   • Em medidores mecânicos/analógicos de água (hidrômetros) ou gás com roletes coloridos, descarte APENAS os dígitos que tiverem fundo VERMELHO ou números impressos em VERMELHO (frações decimais).
-   • NUNCA concatene os números vermelhos aos pretos!
-     - Exemplo 1: Se o medidor tem roletes pretos "0142" e rolete vermelho "8", a leitura correta é 142 (o dígito vermelho é descartado).
-     - Exemplo 2: Se o medidor tem roletes pretos "0452" e roletes vermelhos "78", a leitura correta é 452.
-   • A regra de descarte aplica-se EXCLUSIVAMENTE a números com COR VERMELHA no mostrador!
-
-2. REGRA CRÍTICA PARA PONTO (.) OU VÍRGULA (,) NO MOSTRADOR (EX: 456.567):
-   • Em medidores de energia elétrica ou visores digitais LCD/LED, números exibidos com ponto ou vírgula (como "456.567", "456,567" ou "123.456") NÃO são frações descartáveis!
-   • NUNCA descarte números após o ponto ou vírgula!
-   • Considere sempre o VALOR INTEIRO COMPLETO (unificando todos os dígitos):
-     - Se o mostrador exibir "456.567", a leitura DEVE ser 456567 (NUNCA descarte o 567 e NUNCA retorne 456).
-     - Se o mostrador exibir "456,567", a leitura DEVE ser 456567.
-     - Se o mostrador exibir "1.510", a leitura DEVE ser 1510.
-     - Se o mostrador exibir "000456.567", a leitura DEVE ser 456567.
-   • O campo "reading" DEVE ser o número inteiro puro (exemplo: 456567 ou 1510).
-
-3. IGNORE qualquer número de série, ano de fabricação, código de barras, modelo, tensão (ex: 220V, 380V), amperagem ou constante do disco.
-
-4. Se o relógio estiver entre dois números num rolete preto, considere o dígito mais baixo já ultrapassado (regra padrão de leituristas de utilidades).
-
-5. Responda ESTRITAMENTE em formato JSON compatível com:
-{
-  "reading": 12345,
-  "detectedDigits": "12345",
-  "meterType": "digital" | "analogico_rolete" | "analogico_ponteiro" | "indeterminado",
-  "confidence": "high" | "medium" | "low",
-  "explanation": "Identificado no mostrador de roletes pretos inteiros: 12345 (números vermelhos decimais descartados)"
-}
-
-Se a imagem estiver sem medidor, com desfoque total ou ilegível:
-{
-  "reading": null,
-  "detectedDigits": null,
-  "meterType": "indeterminado",
-  "confidence": "low",
-  "explanation": "Display do medidor ilegível ou não detectado na foto"
-}
-`;
-
+      const prompt = this.buildCompactOcrPrompt(utilityType, context);
       const imagePart = {
         inlineData: {
           mimeType,
           data: cleanBase64,
         },
       };
-
-      const textPart = {
-        text: prompt,
-      };
+      const textPart = { text: prompt };
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 22000);
       let rawText = '';
       try {
         rawText = await this.callGemini(
-          'gemini-3.8-flash',
+          GEMINI_OCR_MODEL,
           [imagePart, textPart],
-          { responseMimeType: 'application/json' },
+          {
+            responseMimeType: 'application/json',
+            temperature: 0,
+            maxOutputTokens: 160,
+            thinkingConfig: { thinkingBudget: 0 }
+          },
           controller.signal
         );
       } finally {
         clearTimeout(timeout);
       }
-      const cleanJson = rawText.replace(/```json/gi, '').replace(/```/gi, '').trim();
 
-      try {
-        const rawParsed: unknown = JSON.parse(cleanJson);
-        const validated = OcrRawResponseSchema.safeParse(rawParsed);
-        if (!validated.success) {
-          throw new Error('Resposta OCR Gemini fora do schema esperado');
-        }
-        const parsed = validated.data;
-        const num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
-        const detectedDigits = parsed.detectedDigits != null ? String(parsed.detectedDigits) : (num !== null ? String(num) : null);
-
-        return {
-          success: num !== null,
-          reading: num,
-          detectedDigits,
-          meterType: parsed.meterType || 'indeterminado',
-          confidence: parsed.confidence || (num !== null ? 'medium' : 'low'),
-          explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída com sucesso pelo Gemini.` : 'Leitura não identificada.'),
-          provider: 'gemini',
-          modelName: isFallback ? 'Gemini 3.8 Flash (Fallback)' : 'Gemini 3.8 Flash',
-          fallbackUsed: isFallback
-        };
-      } catch (e) {
-        // Fallback: extração por regex caso o JSON esteja com formatação residual
-        const numMatch = rawText.match(/(\d{2,8}(?:[.,]\d{1,3})?)/);
-        if (numMatch) {
-          const val = this.parseOcrNumber(numMatch[1]);
-          if (val !== null) {
-            return {
-              success: true,
-              reading: val,
-              detectedDigits: numMatch[1],
-              meterType: 'indeterminado',
-              confidence: 'medium',
-              explanation: `Leitura aproximada detectada pelo Gemini: ${val}`,
-              provider: 'gemini',
-              modelName: isFallback ? 'Gemini 3.8 Flash (Fallback)' : 'Gemini 3.8 Flash',
-              fallbackUsed: isFallback
-            };
-          }
-        }
-        return {
-          success: false,
-          reading: null,
-          confidence: 'low',
-          error: 'Não foi possível interpretar a resposta da IA Gemini.',
-          provider: 'gemini',
-          modelName: isFallback ? 'Gemini 3.8 Flash (Fallback)' : 'Gemini 3.8 Flash',
-          fallbackUsed: isFallback
-        };
-      }
-
+      return this.parseOcrModelOutput(rawText, 'gemini', modelLabel, isFallback);
     } catch (error: unknown) {
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('error', 'OCR Gemini', 'Erro na extração de leitura com Gemini:', sanitizedErr);
@@ -588,7 +694,7 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
         confidence: 'low',
         error: sanitizedErr || 'Falha na comunicação com Gemini para leitura do medidor.',
         provider: 'gemini',
-        modelName: isFallback ? 'Gemini 3.8 Flash (Fallback)' : 'Gemini 3.8 Flash',
+        modelName: modelLabel,
         fallbackUsed: isFallback
       };
     }
@@ -618,7 +724,7 @@ Se a imagem estiver sem medidor, com desfoque total ou ilegível:
         ${JSON.stringify(data, null, 2)}
       `;
 
-      const text = await this.callGemini('gemini-3.8-flash', [{ text: prompt }]);
+      const text = await this.callGemini(GEMINI_OCR_MODEL, [{ text: prompt }]);
       return text || 'Não foi possível gerar a análise.';
     } catch (error) {
       console.error('Erro ao chamar Gemini:', error);

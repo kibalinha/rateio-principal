@@ -366,6 +366,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [isOpen]="facade.showAiKeyModal()"
         [groqKey]="facade.groqInputKey()"
         [geminiKey]="facade.geminiInputKey()"
+        [openRouterKey]="facade.openRouterInputKey()"
         (closed)="facade.closeAiKeyModal()"
         (saved)="facade.onAiKeysSaved($event)"
       />

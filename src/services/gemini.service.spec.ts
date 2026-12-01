@@ -98,4 +98,81 @@ describe('GeminiService - Pipeline OCR e Tratamento de Erros', () => {
     expect(res.error).not.toContain('AIzaSyA1234567890');
     expect(res.fallbackUsed).toBe(true);
   });
+
+  it('extractWithOpenRouter extrai leitura JSON com openrouter/free e passa signal ao fetch', async () => {
+    let seenSignal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn(async (_url: any, init?: RequestInit) => {
+      seenSignal = init?.signal as AbortSignal | undefined;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '{"reading": 456567, "detectedDigits": "456.567", "meterType": "digital", "confidence": "high"}' } }]
+        })
+      };
+    }) as any;
+
+    const svc = new GeminiService();
+    const res = await svc.extractWithOpenRouter('AAAA', 'image/jpeg', 'luz', true);
+
+    expect(seenSignal).toBeDefined();
+    expect(res.success).toBe(true);
+    expect(res.reading).toBe(456567);
+    expect(res.provider).toBe('openrouter');
+    expect(res.fallbackUsed).toBe(true);
+  });
+
+  it('ativa cooldown em 403/429 e pula o provedor em chamadas seguintes (economizando tokens/requisições)', async () => {
+    const calledProviders: string[] = [];
+    globalThis.fetch = vi.fn(async (_url: any, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      calledProviders.push(body.provider);
+      if (body.provider === 'gemini') {
+        return { ok: false, status: 403, text: async () => 'PERMISSION_DENIED' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '{"reading": 890, "detectedDigits": "890", "meterType": "digital", "confidence": "high"}' } }]
+        })
+      };
+    }) as any;
+
+    const svc = new GeminiService();
+    const res1 = await svc.extractMeterReading('data:image/jpeg;base64,AAAA', 'luz');
+    expect(res1.success).toBe(true);
+    expect(res1.provider).toBe('openrouter');
+    expect(svc.isProviderInCooldown('gemini')).toBe(true);
+
+    // 2ª chamada deve ir direto para openrouter sem tentar gemini novamente
+    const beforeLen = calledProviders.length;
+    const res2 = await svc.extractMeterReading('data:image/jpeg;base64,AAAA', 'luz');
+    expect(res2.success).toBe(true);
+    expect(calledProviders.slice(beforeLen)).toEqual(['openrouter']);
+  });
+
+  it('extractWithDualCheck pula 2ª chamada quando confidence=medium e leitura passa na sanidade', async () => {
+    let fetchCalls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      fetchCalls++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '{"reading": 1520, "detectedDigits": "1520", "meterType": "digital", "confidence": "medium"}' }] } }]
+        })
+      };
+    }) as any;
+
+    const svc = new GeminiService();
+    const res = await svc.extractWithDualCheck('data:image/jpeg;base64,AAAA', 'luz', {
+      previousReading: 1480,
+      expectedIntDigits: 4
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.reading).toBe(1520);
+    expect(fetchCalls).toBe(1);
+  });
 });

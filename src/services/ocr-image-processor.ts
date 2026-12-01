@@ -204,3 +204,90 @@ export function analyzeAndEnhanceBase64Image(dataUrl: string): Promise<{ enhance
     img.src = dataUrl;
   });
 }
+
+/**
+ * Prepara uma cópia compacta da imagem exclusivamente para envio ao OCR (reduz tokens de visão
+ * em ~55% mantendo dígitos legíveis) e aplica realce de contraste quando a foto está opaca/escura.
+ * A foto original em alta resolução permanece preservada no IndexedDB/Supabase.
+ */
+export function prepareOcrPayloadImage(
+  dataUrl: string,
+  options?: { maxDimension?: number; quality?: number; enhanceContrast?: boolean }
+): Promise<string> {
+  const maxDim = options?.maxDimension ?? 768;
+  const quality = options?.quality ?? 0.78;
+  const shouldEnhance = options?.enhanceContrast ?? true;
+
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof Image === 'undefined' || !dataUrl || !dataUrl.startsWith('data:image/')) {
+      return resolve(dataUrl);
+    }
+
+    let finished = false;
+    const img = new Image();
+    let canvas: HTMLCanvasElement | null = null;
+
+    const releaseMemory = () => {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas = null;
+      }
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+    };
+
+    const safeResolve = (out: string) => {
+      if (!finished) {
+        finished = true;
+        clearTimeout(timeout);
+        releaseMemory();
+        resolve(out);
+      }
+    };
+
+    const timeout = setTimeout(() => safeResolve(dataUrl), 900);
+
+    img.onload = () => {
+      if (finished) return;
+      try {
+        let w = img.width || maxDim;
+        let h = img.height || maxDim;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) {
+            h = Math.max(1, Math.round((h * maxDim) / w));
+            w = maxDim;
+          } else {
+            w = Math.max(1, Math.round((w * maxDim) / h));
+            h = maxDim;
+          }
+        }
+
+        canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return safeResolve(dataUrl);
+
+        ctx.drawImage(img, 0, 0, w, h);
+        if (shouldEnhance) {
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const q = analyzeRgbaQuality(imgData.data);
+          if (q.isLowContrast || q.isTooDark) {
+            enhanceRgbaForOcr(imgData.data);
+            ctx.putImageData(imgData, 0, 0);
+          }
+        }
+
+        const out = canvas.toDataURL('image/jpeg', quality);
+        safeResolve(out && out.length > 32 ? out : dataUrl);
+      } catch {
+        safeResolve(dataUrl);
+      }
+    };
+
+    img.onerror = () => safeResolve(dataUrl);
+    img.src = dataUrl;
+  });
+}

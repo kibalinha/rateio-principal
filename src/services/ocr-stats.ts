@@ -23,7 +23,7 @@ export interface OcrStats {
 
 const intDigits = (n: number) => Math.floor(Math.abs(n)).toString().length;
 
-const PROVIDER_LABEL: Record<string, string> = { qwen: 'Qwen (Groq)', gemini: 'Gemini', none: 'Sem IA' };
+const PROVIDER_LABEL: Record<string, string> = { qwen: 'Qwen (Groq)', gemini: 'Gemini', openrouter: 'OpenRouter (Free)', none: 'Sem IA' };
 const UTILITY_LABEL: Record<string, string> = { luz: 'Luz', agua: 'Água', gas: 'Gás' };
 const METER_LABEL: Record<string, string> = {
   digital: 'Digital',

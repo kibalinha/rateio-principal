@@ -202,5 +202,59 @@ describe('API Proxy /api/ai', () => {
       expect(res.statusCode).toBe(502);
       expect(res.body?.error).toContain('não-JSON');
     });
+
+    it('encaminha chamadas para OpenRouter (openrouter/free) quando OPENROUTER_API_KEY está configurada', async () => {
+      const origOrKey = process.env.OPENROUTER_API_KEY;
+      process.env.OPENROUTER_API_KEY = 'sk-or-v1-test-key-1234567890abcdef';
+      let capturedUrl = '';
+      try {
+        globalThis.fetch = vi.fn(async (url: any) => {
+          capturedUrl = String(url);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ choices: [{ message: { content: '{"reading":123}' } }] }),
+          };
+        }) as any;
+
+        const req: any = {
+          method: 'POST',
+          headers: { origin: 'https://app.vercel.app' },
+          body: { provider: 'openrouter', model: 'openrouter/free', payload: { messages: [] } },
+        };
+        const res = createMockRes();
+        await handler(req, res);
+
+        expect(capturedUrl).toBe('https://openrouter.ai/api/v1/chat/completions');
+        expect(res.statusCode).toBe(200);
+        expect(res.body?.choices?.[0]?.message?.content).toContain('123');
+      } finally {
+        if (origOrKey === undefined) delete process.env.OPENROUTER_API_KEY;
+        else process.env.OPENROUTER_API_KEY = origOrKey;
+      }
+    });
+
+    it('aceita modelo gemini-2.5-flash-lite no provedor gemini', async () => {
+      let capturedUrl = '';
+      globalThis.fetch = vi.fn(async (url: any) => {
+        capturedUrl = String(url);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"reading":500}' }] } }] }),
+        };
+      }) as any;
+
+      const req: any = {
+        method: 'POST',
+        headers: { origin: 'https://app.vercel.app' },
+        body: { provider: 'gemini', model: 'gemini-2.5-flash-lite', payload: { contents: [] } },
+      };
+      const res = createMockRes();
+      await handler(req, res);
+
+      expect(capturedUrl).toContain('gemini-2.5-flash-lite:generateContent');
+      expect(res.statusCode).toBe(200);
+    });
   });
 });

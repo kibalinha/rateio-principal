@@ -71,12 +71,16 @@ describe('SecuritySanitizerService - Blindagem de Credenciais e Proteção Anti-
   });
 
   describe('validateApiKey', () => {
-    it('deve aprovar chaves válidas de Groq e Gemini', () => {
+    it('deve aprovar chaves válidas de Groq, Gemini (incluindo formato AQ.*) e OpenRouter', () => {
       const validGroq = 'gsk_1234567890abcdef1234567890';
       const validGemini = 'AIzaSyA1234567890abcdef1234567890abcdef';
+      const validGeminiAq = 'AQ.Ab8RN6TestKeyExample1234567890abcdef123456';
+      const validOpenRouter = 'sk-or-v1-1234567890abcdef1234567890abcdef';
 
       expect(validateApiKey('groq', validGroq).valid).toBe(true);
       expect(validateApiKey('gemini', validGemini).valid).toBe(true);
+      expect(validateApiKey('gemini', validGeminiAq).valid).toBe(true);
+      expect(validateApiKey('openrouter', validOpenRouter).valid).toBe(true);
     });
 
     it('deve rejeitar chaves vazias ou somente espaços', () => {

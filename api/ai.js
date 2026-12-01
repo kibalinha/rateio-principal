@@ -1,9 +1,10 @@
-// Proxy server-side (Vercel Function) para Groq e Gemini.
-// As chaves ficam SOMENTE nas variáveis de ambiente do servidor (GROQ_API_KEY / GEMINI_API_KEY)
+// Proxy server-side (Vercel Function) para Groq, Gemini e OpenRouter.
+// As chaves ficam SOMENTE nas variáveis de ambiente do servidor (GROQ_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY)
 // e nunca são enviadas ao navegador.
 
 const GROQ_MODELS = new Set(['qwen/qwen3.8-27b', 'llama-3.3-70b-versatile']);
-const GEMINI_MODELS = new Set(['gemini-3.8-flash', 'gemini-2.5-flash']);
+const GEMINI_MODELS = new Set(['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.8-flash']);
+const OPENROUTER_MODELS = new Set(['openrouter/free']);
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
@@ -141,7 +142,7 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Provedor inválido' });
   }
 
-  if (provider !== 'groq' && provider !== 'gemini') {
+  if (provider !== 'groq' && provider !== 'gemini' && provider !== 'openrouter') {
     return res.status(400).json({ error: 'Provedor inválido' });
   }
 
@@ -182,6 +183,28 @@ export default async function handler(req, res) {
           signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
         }
       );
+      return await forwardUpstreamJson(res, upstream);
+    }
+
+    if (provider === 'openrouter') {
+      const key = process.env.OPENROUTER_API_KEY;
+      if (!key) return res.status(503).json({ error: 'OpenRouter não configurado no servidor' });
+      if (typeof model !== 'string' || !OPENROUTER_MODELS.has(model)) {
+        return res.status(400).json({ error: 'Modelo não permitido' });
+      }
+
+      const referer = extractOrigin(req.headers?.origin || req.headers?.referer || '') || 'https://rateiobss.vercel.app';
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': referer,
+          'X-Title': 'Shopping Rateio OCR'
+        },
+        body: JSON.stringify({ ...payload, model }),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+      });
       return await forwardUpstreamJson(res, upstream);
     }
 

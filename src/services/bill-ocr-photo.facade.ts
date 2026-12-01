@@ -91,6 +91,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
   readonly showAiKeyModal = signal<boolean>(false);
   readonly groqInputKey = signal<string>('');
   readonly geminiInputKey = signal<string>('');
+  readonly openRouterInputKey = signal<string>('');
   readonly pendingOcrStoreId = signal<string | null>(null);
 
   // --- BATCH OCR QUEUE STATE ---
@@ -101,7 +102,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
   // --- OCR DUAL-ENGINE STATE ---
   readonly isReadingOcr = signal<string | null>(null);
-  readonly ocrCurrentModelLabel = signal<string>('Qwen 3.8 27B (Groq)');
+  readonly ocrCurrentModelLabel = signal<string>('Gemini 2.5 Flash-Lite');
   readonly ocrFeedback = signal<Record<string, OcrFeedbackItem>>({});
   readonly ocrPending = signal<Record<string, OcrPendingConfirmation>>({});
   readonly showOcrQuality = signal<boolean>(false);
@@ -482,10 +483,10 @@ export class BillOcrPhotoFacade implements OnDestroy {
         const ocrCtx = this.buildOcrContext(storeId, type);
         const smartProvider = getRecommendedProvider(this.ocrFeedbackService.entries(), type, ocrCtx?.meterType);
         const initialLabel = smartProvider === 'gemini'
-          ? 'Gemini 3.8 Flash (Recomendado pelo Histórico)'
+          ? 'Gemini 2.5 Flash-Lite'
           : smartProvider === 'qwen'
             ? 'Qwen 3.8 27B (Groq)'
-            : 'Qwen 3.8 27B + Gemini Fallback';
+            : 'Gemini 2.5 Flash-Lite + OpenRouter Free';
         this.ocrCurrentModelLabel.set(initialLabel);
 
         try {
@@ -516,11 +517,11 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
             this.host.saveBill();
 
-            const modelDesc = ocrResult.fallbackUsed
-              ? '🤖 Gemini 3.8 Flash (Fallback)'
+            const modelDesc = ocrResult.provider === 'openrouter'
+              ? '🌐 OpenRouter Free'
               : ocrResult.provider === 'qwen'
                 ? '⚡ Qwen 3.8 27B (Groq)'
-                : '🤖 Gemini 3.8 Flash';
+                : (ocrResult.fallbackUsed ? '🤖 Gemini 2.5 Flash-Lite (Fallback)' : '🤖 Gemini 2.5 Flash-Lite');
 
             this.ocrFeedback.update(prev => ({
               ...prev,
@@ -597,14 +598,19 @@ export class BillOcrPhotoFacade implements OnDestroy {
   async openAiKeyModal(): Promise<void> {
     const groq = this.geminiService.getSavedGroqKey();
     const gemini = this.geminiService.getSavedGeminiKey();
+    const openRouter = this.geminiService.getSavedOpenRouterKey?.() || '';
     this.groqInputKey.set(groq);
     this.geminiInputKey.set(gemini);
+    this.openRouterInputKey.set(openRouter);
     this.showAiKeyModal.set(true);
   }
 
-  onAiKeysSaved(keys: { groqKey: string; geminiKey: string }): void {
+  onAiKeysSaved(keys: { groqKey: string; geminiKey: string; openRouterKey?: string }): void {
     this.groqInputKey.set(keys.groqKey);
     this.geminiInputKey.set(keys.geminiKey);
+    if (keys.openRouterKey !== undefined) {
+      this.openRouterInputKey.set(keys.openRouterKey);
+    }
     this.saveAiKeysAndProceed();
   }
 
@@ -615,7 +621,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
   saveAiKeysAndProceed(): void {
     try {
-      this.geminiService.saveApiKeys(this.groqInputKey(), this.geminiInputKey());
+      this.geminiService.saveApiKeys(this.groqInputKey(), this.geminiInputKey(), this.openRouterInputKey());
       this.supabaseService.syncSystemAiKeys(this.groqInputKey(), this.geminiInputKey()).catch(() => {});
       this.showAiKeyModal.set(false);
       this.indexedDb.showToast('✓ Chaves de IA salvas com segurança e sincronizadas na nuvem!');
@@ -631,9 +637,9 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
   // --- SINGLE PHOTO OCR ---
 
-  async runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini'): Promise<void> {
+  async runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini' | 'openrouter'): Promise<void> {
     if (!this.host) return;
-    const effectiveProvider: 'qwen' | 'gemini' | undefined = forceProvider === 'auto' ? undefined : forceProvider;
+    const effectiveProvider: 'qwen' | 'gemini' | 'openrouter' | undefined = forceProvider === 'auto' ? undefined : forceProvider;
     const type = this.host.getUtilityType();
     const month = this.host.getSelectedMonth();
     const photo = this.meterPhotos()[storeId];
@@ -657,12 +663,14 @@ export class BillOcrPhotoFacade implements OnDestroy {
     this.isReadingOcr.set(storeId);
     this.ocrCurrentModelLabel.set(
       effectiveProvider === 'gemini'
-        ? 'Gemini 3.8 Flash'
-        : effectiveProvider === 'qwen'
-          ? 'Qwen 3.8 27B (Groq)'
-          : smartProvider === 'gemini'
-            ? 'Gemini 3.8 Flash (Recomendado)'
-            : 'Qwen 3.8 27B (Groq) + Gemini Fallback'
+        ? 'Gemini 2.5 Flash-Lite'
+        : effectiveProvider === 'openrouter'
+          ? 'OpenRouter Free'
+          : effectiveProvider === 'qwen'
+            ? 'Qwen 3.8 27B (Groq)'
+            : smartProvider === 'gemini'
+              ? 'Gemini 2.5 Flash-Lite (Recomendado)'
+              : 'Gemini 2.5 Flash-Lite + OpenRouter Free'
     );
 
     try {
@@ -701,11 +709,11 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
         this.host.saveBill();
 
-        const modelLabel = ocrResult.fallbackUsed
-          ? '🤖 Gemini 3.8 Flash (Fallback)'
+        const modelLabel = ocrResult.provider === 'openrouter'
+          ? '🌐 OpenRouter Free'
           : ocrResult.provider === 'qwen'
             ? '⚡ Qwen 3.8 27B (Groq)'
-            : '🤖 Gemini 3.8 Flash';
+            : (ocrResult.fallbackUsed ? '🤖 Gemini 2.5 Flash-Lite (Fallback)' : '🤖 Gemini 2.5 Flash-Lite');
 
         this.ocrFeedback.update(prev => ({
           ...prev,
@@ -783,7 +791,12 @@ export class BillOcrPhotoFacade implements OnDestroy {
   /** Relê a foto com o motor diferente do usado antes. */
   retryOcrWithOtherEngine(storeId: string): Promise<void> {
     const pending = this.ocrPending()[storeId];
-    const next: 'qwen' | 'gemini' = pending?.provider === 'qwen' ? 'gemini' : 'qwen';
+    const next: 'qwen' | 'gemini' | 'openrouter' =
+      pending?.provider === 'gemini'
+        ? 'openrouter'
+        : pending?.provider === 'openrouter'
+          ? 'qwen'
+          : 'gemini';
     return this.runOcrOnPhoto(storeId, next);
   }
 
@@ -867,7 +880,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
       currentLuc: '',
       successCount: 0,
       failCount: 0,
-      currentModel: 'Qwen 3.8 27B (Groq) + Gemini'
+      currentModel: 'Gemini 2.5 Flash-Lite + OpenRouter Free'
     });
     this.showBatchOcrModal.set(true);
   }
@@ -929,7 +942,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
       currentLuc: candidates[0]?.luc || '',
       successCount: 0,
       failCount: 0,
-      currentModel: 'Qwen 3.8 27B / Gemini 3.8'
+      currentModel: 'Gemini 2.5 Flash-Lite / OpenRouter Free'
     });
 
     let abortedByNavigation = false;
@@ -969,7 +982,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
           currentLuc: storeItem.luc,
           successCount: success,
           failCount: fail,
-          currentModel: 'Qwen 3.8 27B (Groq) + Gemini'
+          currentModel: 'Gemini 2.5 Flash-Lite + OpenRouter Free'
         });
 
         if (photo && photo.photoDataUrl) {

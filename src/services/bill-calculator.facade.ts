@@ -123,6 +123,7 @@ export class BillCalculatorFacade {
   readonly showAiKeyModal = this.ocrPhotoFacade.showAiKeyModal;
   readonly groqInputKey = this.ocrPhotoFacade.groqInputKey;
   readonly geminiInputKey = this.ocrPhotoFacade.geminiInputKey;
+  readonly openRouterInputKey = this.ocrPhotoFacade.openRouterInputKey;
   readonly pendingOcrStoreId = this.ocrPhotoFacade.pendingOcrStoreId;
 
   // Store Voucher / Espelho do Lojista State (delegado ao BillExportFacade)
@@ -1517,7 +1518,7 @@ export class BillCalculatorFacade {
     return this.ocrPhotoFacade.onPhotoCaptured(event, storeId, storeName, luc, currentReading);
   }
 
-  onAiKeysSaved(keys: { groqKey: string; geminiKey: string }) {
+  onAiKeysSaved(keys: { groqKey: string; geminiKey: string; openRouterKey?: string }) {
     this.ocrPhotoFacade.onAiKeysSaved(keys);
   }
 
@@ -1525,7 +1526,7 @@ export class BillCalculatorFacade {
     this.ocrPhotoFacade.closeAiKeyModal();
   }
 
-  runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini') {
+  runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini' | 'openrouter') {
     return this.ocrPhotoFacade.runOcrOnPhoto(storeId, forceProvider);
   }
 

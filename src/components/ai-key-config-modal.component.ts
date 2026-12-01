@@ -38,7 +38,7 @@ import { FormsModule } from '@angular/forms';
                 [(ngModel)]="localGroqKey"
                 placeholder="gsk_..."
                 class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-xs focus:ring-2 focus:ring-teal-500 outline-none">
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Utiliza o modelo Vision Qwen 2.5 da Groq (tempo de resposta: ~0.8s).</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Utiliza o modelo Vision Qwen 3.8 27B da Groq (2º fallback).</p>
             </div>
 
             <!-- Campo Gemini -->
@@ -46,7 +46,7 @@ import { FormsModule } from '@angular/forms';
               <div class="flex justify-between items-center">
                 <label class="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                   <span>🤖 Google Gemini API Key</span>
-                  <span class="text-[10px] bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 px-1.5 py-0.2 rounded font-bold">Fallback Oficial</span>
+                  <span class="text-[10px] bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 px-1.5 py-0.2 rounded font-bold">Principal • Custo-Benefício</span>
                 </label>
                 <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" class="text-[11px] text-teal-600 dark:text-teal-400 hover:underline">
                   Obter chave gratuita ↗
@@ -55,9 +55,28 @@ import { FormsModule } from '@angular/forms';
               <input 
                 type="password" 
                 [(ngModel)]="localGeminiKey"
-                placeholder="AIzaSy..."
+                placeholder="AIzaSy... ou AQ..."
                 class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-xs focus:ring-2 focus:ring-teal-500 outline-none">
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Utiliza Gemini 2.5 Flash como motor de verificação e contingência.</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Utiliza Gemini 2.5 Flash-Lite para leitura rápida e econômica.</p>
+            </div>
+
+            <!-- Campo OpenRouter -->
+            <div class="space-y-1.5">
+              <div class="flex justify-between items-center">
+                <label class="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <span>🌐 OpenRouter API Key</span>
+                  <span class="text-[10px] bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 px-1.5 py-0.2 rounded font-bold">Fallback Gratuito (openrouter/free)</span>
+                </label>
+                <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="text-[11px] text-teal-600 dark:text-teal-400 hover:underline">
+                  Obter chave gratuita ↗
+                </a>
+              </div>
+              <input 
+                type="password" 
+                [(ngModel)]="localOpenRouterKey"
+                placeholder="sk-or-v1-..."
+                class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-xs focus:ring-2 focus:ring-teal-500 outline-none">
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Utiliza o roteador gratuito openrouter/free como contingência automática.</p>
             </div>
 
             <div class="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
@@ -89,27 +108,32 @@ export class AiKeyConfigModalComponent implements OnInit, OnChanges {
   @Input() isOpen = false;
   @Input() groqKey = '';
   @Input() geminiKey = '';
+  @Input() openRouterKey = '';
 
   @Output() closed = new EventEmitter<void>();
-  @Output() saved = new EventEmitter<{ groqKey: string; geminiKey: string }>();
+  @Output() saved = new EventEmitter<{ groqKey: string; geminiKey: string; openRouterKey?: string }>();
 
   localGroqKey = '';
   localGeminiKey = '';
+  localOpenRouterKey = '';
 
   ngOnInit() {
     this.localGroqKey = this.groqKey;
     this.localGeminiKey = this.geminiKey;
+    this.localOpenRouterKey = this.openRouterKey;
   }
 
   ngOnChanges() {
     this.localGroqKey = this.groqKey;
     this.localGeminiKey = this.geminiKey;
+    this.localOpenRouterKey = this.openRouterKey;
   }
 
   onSave() {
     this.saved.emit({
       groqKey: this.localGroqKey,
-      geminiKey: this.localGeminiKey
+      geminiKey: this.localGeminiKey,
+      openRouterKey: this.localOpenRouterKey
     });
   }
 

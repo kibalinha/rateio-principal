@@ -19,8 +19,11 @@ export function sanitizeSecurityString(input: string): string {
   if (!input || typeof input !== 'string') return '';
 
   return input
-    // Mascara chaves Google AI / Gemini (AIzaSy...)
+    // Mascara chaves Google AI / Gemini (AIzaSy... ou AQ....)
     .replace(/AIza[0-9A-Za-z-_]{30,50}/g, (match) => maskApiKey(match))
+    .replace(/AQ\.[0-9A-Za-z_-]{30,80}/g, (match) => maskApiKey(match))
+    // Mascara chaves OpenRouter (sk-or-v1-...)
+    .replace(/sk-or-[0-9A-Za-z_-]{16,}/g, (match) => maskApiKey(match))
     // Mascara chaves Groq (gsk_...)
     .replace(/gsk_[0-9A-Za-z_-]{16,}/g, (match) => maskApiKey(match))
     // Mascara chaves Supabase secret (sb_secret_...)
@@ -52,19 +55,19 @@ export function sanitizeSecurityError(error: any): string {
   return sanitizeSecurityString(message);
 }
 
-export function validateApiKey(provider: 'groq' | 'gemini', rawKey: string): { valid: boolean; sanitizedKey: string; error?: string } {
+export function validateApiKey(provider: 'groq' | 'gemini' | 'openrouter', rawKey: string): { valid: boolean; sanitizedKey: string; error?: string } {
   if (!rawKey || typeof rawKey !== 'string') {
     return { valid: false, sanitizedKey: '', error: 'Chave não pode ser vazia.' };
   }
 
   const key = rawKey.trim();
 
-  // Prevenção contra injeção de scripts / caracteres ilegais
-  if (!/^[a-zA-Z0-9_\-]+$/.test(key)) {
+  // Prevenção contra injeção de scripts / caracteres ilegais (permite ponto para chaves Google AQ.*)
+  if (!/^[a-zA-Z0-9_.\-]+$/.test(key)) {
     return { 
       valid: false, 
       sanitizedKey: '', 
-      error: 'Formato inválido: a chave deve conter apenas caracteres alfanuméricos, hífens ou sublinhados.' 
+      error: 'Formato inválido: a chave deve conter apenas caracteres alfanuméricos, pontos, hífens ou sublinhados.' 
     };
   }
 
@@ -77,11 +80,19 @@ export function validateApiKey(provider: 'groq' | 'gemini', rawKey: string): { v
       };
     }
   } else if (provider === 'gemini') {
-    if (key.length < 30 || key.length > 70) {
+    if (key.length < 30 || key.length > 90) {
       return { 
         valid: false, 
         sanitizedKey: '', 
-        error: 'Chave Gemini inválida: tamanho incompatível (esperado entre 30 e 70 caracteres).' 
+        error: 'Chave Gemini inválida: tamanho incompatível (esperado entre 30 e 90 caracteres).' 
+      };
+    }
+  } else if (provider === 'openrouter') {
+    if (key.length < 20 || key.length > 150) {
+      return {
+        valid: false,
+        sanitizedKey: '',
+        error: 'Chave OpenRouter inválida: tamanho incompatível (esperado entre 20 e 150 caracteres).'
       };
     }
   }
@@ -149,7 +160,7 @@ export class SecuritySanitizerService {
     return sanitizeSecurityError(error);
   }
 
-  validateKey(provider: 'groq' | 'gemini', rawKey: string) {
+  validateKey(provider: 'groq' | 'gemini' | 'openrouter', rawKey: string) {
     return validateApiKey(provider, rawKey);
   }
 
