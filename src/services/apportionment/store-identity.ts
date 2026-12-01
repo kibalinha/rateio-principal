@@ -145,6 +145,7 @@ export function generateUUID(): string {
  * Compara se uma loja existente possui a mesma identidade contratual/nominal de um item importado.
  */
 export function isSameStoreIdentity(existing: Store, normContrato: string, normName: string): boolean {
+  if (!normContrato && !normName) return false;
   const existingNormContrato = normalizeContract((existing.contrato || '').trim());
   const existingNormName = normalizeStoreName(existing.name || '');
 

@@ -106,9 +106,12 @@ export class ReportExportService {
       if (options.utilityType === 'luz') {
         item['Constante'] = row.constant || 1;
         item['Ajuste'] = row.adjustment !== undefined ? row.adjustment : 1;
+      } else if (options.utilityType === 'agua') {
+        item['Ajuste'] = row.adjustment !== undefined ? row.adjustment : 1;
       } else if (options.utilityType === 'gas') {
+        item['Ajuste (x)'] = row.adjustment !== undefined ? row.adjustment : 1.347;
         item['Ajuste Adic. (R$)'] = Number((row.adjustmentAdd || 0).toFixed(2));
-        item['FCM'] = row.fcm || 1;
+        item['FCM'] = row.fcm || 1.0727;
         if (row.rawConsumption !== undefined && Math.abs((row.gasFactor || 1) - 1) > 0.0001) {
           item['Medição Campo (m³)'] = Number((row.rawConsumption || 0).toFixed(4));
           item['Fator Rateio (x)'] = Number((row.gasFactor || 1).toFixed(4));
@@ -134,13 +137,14 @@ export class ReportExportService {
         : 0;
 
       let statusStr = '';
+      const hasVirtual = row.virtual !== undefined && row.virtual !== null && !isNaN(Number(row.virtual));
       if (row.excludedFromBill) {
         const origCost = (row.originalCost !== undefined ? row.originalCost : row.cost) || 0;
         statusStr = `Fora do SAP (R$ ${origCost.toFixed(2)} p/ Área Comum)`;
       } else if (row.isJustified) {
         statusStr = `Justificada (${row.justificationReason || 'Sem consumo'})`;
       } else {
-        statusStr = (row.currentReading || 0) > 0 ? 'Concluída' : 'Pendente';
+        statusStr = (row.currentReading || 0) > 0 || row.isRollover || hasVirtual ? 'Concluída' : 'Pendente';
       }
       item['Status da Leitura'] = statusStr;
       item['Observação de Campo'] = row.note || '';
@@ -149,6 +153,10 @@ export class ReportExportService {
     });
 
     // Totals Row
+    const hasAnyVirtual = options.tableData.some(
+      r => r.virtual !== undefined && r.virtual !== null && !isNaN(Number(r.virtual))
+    );
+    const hasAnyFluxo = options.utilityType === 'gas' && options.tableData.some(r => !!r.fluxoCost);
     const totalsRow: Record<string, any> = {
       'LUC': 'TOTAL',
       'Contrato': '—',
@@ -161,23 +169,31 @@ export class ReportExportService {
     if (options.utilityType === 'luz') {
       totalsRow['Constante'] = '';
       totalsRow['Ajuste'] = '';
+    } else if (options.utilityType === 'agua') {
+      totalsRow['Ajuste'] = '';
     } else if (options.utilityType === 'gas') {
-      totalsRow['Ajuste Adic. (R$)'] = '';
+      totalsRow['Ajuste (x)'] = '';
+      totalsRow['Ajuste Adic. (R$)'] = Number(options.tableData.reduce((acc, r) => acc + (r.adjustmentAdd || 0), 0).toFixed(2));
       totalsRow['FCM'] = '';
       if (options.tableData.some(r => r.rawConsumption !== undefined && Math.abs((r.gasFactor || 1) - 1) > 0.0001)) {
         totalsRow['Medição Campo (m³)'] = Number(options.tableData.reduce((acc, r) => acc + (r.rawConsumption !== undefined ? r.rawConsumption : (r.consumption || 0)), 0).toFixed(4));
         totalsRow['Fator Rateio (x)'] = '—';
       }
     }
+    if (hasAnyVirtual) {
+      totalsRow['Consumo Virtual'] = Number(
+        options.tableData.reduce((acc, r) => acc + (r.virtual !== undefined && r.virtual !== null && !isNaN(Number(r.virtual)) ? Number(r.virtual) : 0), 0).toFixed(4)
+      );
+    }
     totalsRow[`Consumo Calculado (${options.unit})`] = Number(options.totalStoreConsumption.toFixed(4));
     totalsRow['Variação vs Mês Anterior (%)'] = '';
     totalsRow['Preço Unitário (R$)'] = Number(options.unitPrice.toFixed(4));
-    if (options.utilityType === 'gas') {
-      totalsRow['Custo Fluxo (R$)'] = '';
+    if (hasAnyFluxo) {
+      totalsRow['Custo Fluxo (R$)'] = Number(options.tableData.reduce((acc, r) => acc + (r.fluxoCost || 0), 0).toFixed(2));
     }
     totalsRow['Valor Mês Anterior (R$)'] = Number(options.tableData.reduce((acc, r) => acc + (r.prevCost || 0), 0).toFixed(2));
     totalsRow['Valor a Pagar (R$)'] = Number(options.totalDistributedCost.toFixed(2));
-    totalsRow['% no Rateio'] = 100;
+    totalsRow['% no Rateio'] = options.totalDistributedCost > 0 ? 100 : 0;
     totalsRow['Status da Leitura'] = '—';
     totalsRow['Observação de Campo'] = '';
 
@@ -640,6 +656,10 @@ Todas as fotos foram conferidas pelo leiturista e processadas via OCR/inspeção
     }
 
     // Totals row at table bottom
+    if (y > 272) {
+      doc.addPage();
+      y = 15;
+    }
     doc.setFillColor(226, 232, 240);
     doc.rect(margin, y, pageWidth - (margin * 2), 6, 'F');
     doc.setFont('helvetica', 'bold');
@@ -650,7 +670,7 @@ Todas as fotos foram conferidas pelo leiturista e processadas via OCR/inspeção
     doc.text('—', colX[3], y + 4.2);
     doc.text('—', colX[4], y + 4.2);
     doc.text(`R$ ${metrics.totalCost.toFixed(2)}`, colX[5], y + 4.2);
-    doc.text('100%', colX[6], y + 4.2, { align: 'right' });
+    doc.text('—', colX[6], y + 4.2, { align: 'right' });
 
     y += 12;
 
@@ -789,6 +809,13 @@ Todas as fotos foram conferidas pelo leiturista e processadas via OCR/inspeção
       items.push(['Fator de Fechamento da Fatura', `${data.gasFactor.toFixed(4)}x (100% Rateável)`]);
     }
 
+    if (data.utilityType === 'gas' && data.adjustmentAdd) {
+      items.push(['Ajuste Adicional (R$)', `R$ ${data.adjustmentAdd.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+    }
+    if (data.utilityType === 'gas' && data.fluxoCost) {
+      items.push(['Recuperação de Fluxo (R$)', `R$ ${data.fluxoCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+    }
+
     if (data.variationPct !== undefined && !isNaN(data.variationPct)) {
       items.push(['Variação vs Mês Anterior', `${data.variationPct >= 0 ? '+' : ''}${data.variationPct.toFixed(1)}%`]);
     }
@@ -849,18 +876,24 @@ Todas as fotos foram conferidas pelo leiturista e processadas via OCR/inspeção
 
     // Observações de Campo se houver
     if (data.note) {
-      doc.setFillColor(254, 243, 199);
-      doc.setDrawColor(251, 191, 36);
-      doc.roundedRect(margin, y, pageWidth - (margin * 2), 9, 1.5, 1.5, 'FD');
-      doc.setTextColor(146, 64, 14);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
-      doc.text(`Observação de Campo: ${data.note}`, margin + 4, y + 6);
-      y += 13;
+      const noteLines = doc.splitTextToSize(`Observação de Campo: ${data.note}`, pageWidth - (margin * 2) - 8);
+      const noteBoxH = Math.max(9, noteLines.length * 4.2 + 4);
+      doc.setFillColor(254, 243, 199);
+      doc.setDrawColor(251, 191, 36);
+      doc.roundedRect(margin, y, pageWidth - (margin * 2), noteBoxH, 1.5, 1.5, 'FD');
+      doc.setTextColor(146, 64, 14);
+      doc.text(noteLines, margin + 4, y + 5.5);
+      y += noteBoxH + 4;
     }
 
     // 3. Foto de Evidência do Medidor (se disponível)
     if (data.photoDataUrl) {
+      if (y > 200) {
+        doc.addPage();
+        y = 16;
+      }
       doc.setFillColor(241, 245, 249);
       doc.rect(margin, y, pageWidth - (margin * 2), 7, 'F');
       doc.setFont('helvetica', 'bold');
@@ -876,7 +909,8 @@ Todas as fotos foram conferidas pelo leiturista e processadas via OCR/inspeção
       try {
         doc.setDrawColor(203, 213, 225);
         doc.rect(imgX - 1, y - 1, imgW + 2, imgH + 2, 'S');
-        doc.addImage(data.photoDataUrl, 'JPEG', imgX, y, imgW, imgH);
+        const imgFormat = data.photoDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+        doc.addImage(data.photoDataUrl, imgFormat, imgX, y, imgW, imgH);
 
         y += imgH + 3;
         doc.setFont('helvetica', 'italic');

@@ -12,6 +12,7 @@ import {
   evaluateAlertSeverity,
   parsePtBrNumber,
   formatPtBrInput,
+  roundCurrency,
   ApportionmentEngineService
 } from './apportionment-engine.service';
 
@@ -539,6 +540,66 @@ describe('ApportionmentEngineService - Cálculos Matemáticos de Rateio', () => 
       expect(formatPtBrInput(994683)).toBe('994.683');
       expect(formatPtBrInput(56890)).toBe('56.890');
       expect(formatPtBrInput(0)).toBe('0');
+      expect(formatPtBrInput(Infinity)).toBe('0');
+      expect(formatPtBrInput(NaN)).toBe('0');
+    });
+  });
+
+  describe('9. Proteções contra NaN, Infinity, valores negativos e centavos residuais', () => {
+    it('roundCurrency arredonda corretamente centavos e protege contra NaN/Infinity/-0', () => {
+      expect(roundCurrency(1.005)).toBe(1.01);
+      expect(roundCurrency(-0)).toBe(0);
+      expect(Object.is(roundCurrency(-0), -0)).toBe(false);
+      expect(roundCurrency(NaN)).toBe(0);
+      expect(roundCurrency(Infinity)).toBe(0);
+    });
+
+    it('protege todas as funções contra Infinity, NaN e leituras negativas com rollover', () => {
+      expect(parsePtBrNumber(Infinity)).toBe(0);
+      expect(parsePtBrNumber('.500')).toBe(0.5);
+      expect(calculateUnitPrice(Infinity, 100)).toBe(0);
+      expect(calculateUnitPrice(100, Infinity)).toBe(0);
+      expect(calculateGasFactor(Infinity, 100, true)).toBe(1);
+      expect(calculateReadingDifference(-50, 9950, true)).toBe(0);
+      expect(calculateReadingDifference(0, 9950, true)).toBe(50);
+      expect(calculateReadingDifference(Infinity, 100, false)).toBe(0);
+      expect(calculateAirConditioningCost(Infinity, 2)).toBe(0);
+      expect(calculateStoreCost(Infinity, 2, NaN)).toBe(0);
+
+      const common = calculateCommonArea(NaN, Infinity, 10, 20, 0, 0, false);
+      expect(common.consumption).toBe(0);
+      expect(common.cost).toBe(0);
+
+      expect(calculateVariationPct(Infinity, 100)).toBeNull();
+    });
+
+    it('ignora string vazia em Consumo Virtual e evita consumo negativo em virtual', () => {
+      const emptyVirtual = calculateStoreConsumption({
+        utilityType: 'luz',
+        currentReading: 1500,
+        prevReading: 1000,
+        virtual: '' as any
+      });
+      expect(emptyVirtual.isVirtual).toBe(false);
+      expect(emptyVirtual.consumption).toBe(500);
+
+      const negVirtual = calculateStoreConsumption({
+        utilityType: 'luz',
+        currentReading: 1500,
+        prevReading: 1000,
+        virtual: -50
+      });
+      expect(negVirtual.isVirtual).toBe(true);
+      expect(negVirtual.consumption).toBe(0);
+    });
+
+    it('calculateFullRateio garante soma exata em centavos entre Lojas + AC + Área Comum com dízima', () => {
+      const engine = new ApportionmentEngineService();
+      const summary = engine.calculateFullRateio(1000, 300, 100, 100, 'luz', false);
+      expect(summary.tenantsCost).toBe(333.33);
+      expect(summary.acCost).toBe(333.33);
+      expect(summary.commonAreaCost).toBe(333.34);
+      expect(Number((summary.tenantsCost + summary.acCost + summary.commonAreaCost).toFixed(2))).toBe(1000);
     });
   });
 

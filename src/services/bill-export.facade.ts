@@ -1,6 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { ReportExportService } from './report-export.service';
 import { IndexedDbService } from './indexed-db.service';
+import { calculateReadingDifference } from './apportionment-engine.service';
 import {
   CalculatorExcelOptions,
   CostItem,
@@ -194,11 +195,12 @@ export class BillExportFacade {
     const lines: string[] = [headers.map(escapeCsvCell).join(';')];
 
     for (const row of snapshot.tableData) {
+      const hasVirtual = row.virtual !== undefined && row.virtual !== null;
       const status = row.excludedFromBill
         ? 'Fora do SAP'
         : row.isJustified
           ? `Justificada (${row.justificationReason || 'Sem consumo'})`
-          : row.isRead
+          : (row.isRead || hasVirtual)
             ? 'Concluída'
             : 'Pendente';
 
@@ -304,7 +306,10 @@ export class BillExportFacade {
       prevConsumption: item.prevConsumption || 0,
       prevCost: item.prevCost || 0,
       currentReading: item.currentReading || 0,
-      readingDiff: item.readingDiff !== undefined ? item.readingDiff : ((item.currentReading || 0) - (item.prevReading || 0)),
+      readingDiff:
+        item.readingDiff !== undefined
+          ? item.readingDiff
+          : calculateReadingDifference(item.currentReading || 0, item.prevReading || 0, !!item.isRollover),
       constant: item.constant || 1,
       adjustment: item.adjustment || 1,
       adjustmentAdd: item.adjustmentAdd,

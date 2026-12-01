@@ -10,7 +10,7 @@ import {
   StoreStatusFilter,
   UtilityType
 } from '../models';
-import { evaluateAlertSeverity, parsePtBrNumber } from './apportionment-engine.service';
+import { evaluateAlertSeverity, parsePtBrNumber, roundCurrency } from './apportionment-engine.service';
 import { normalizeContract, normalizeLuc, normalizeStoreName } from './store.service';
 
 export type ReportStoreReading = StoreReading & { consumption?: number };
@@ -451,25 +451,32 @@ export function buildStoreChartData(params: BuildStoreChartDataParams): MonthlyC
       totalConsumption = parsePtBrNumber(bill.consumptionInput as string | number | null | undefined);
     }
 
-    const unitPrice = totalConsumption > 0 ? totalBill / totalConsumption : 0;
+    const unitPrice = Number.isFinite(totalConsumption) && Number.isFinite(totalBill) && totalConsumption > 0 && totalBill > 0
+      ? totalBill / totalConsumption
+      : 0;
 
     let storeConsumption = 0;
     if (typeof r === 'object') {
-      storeConsumption = r.calculatedConsumption ?? r.consumption ?? 0;
+      const rawCons = Number(r.calculatedConsumption ?? r.consumption ?? 0);
+      storeConsumption = Number.isFinite(rawCons) ? rawCons : 0;
     } else if (typeof r === 'number') {
-      storeConsumption = r;
+      storeConsumption = Number.isFinite(r) ? r : 0;
     }
 
     let storeCost = 0;
     if (typeof r === 'object' && r.excludedFromBill) {
       storeCost = 0;
-    } else if (typeof r === 'object' && r.cost !== undefined && r.cost !== null && !isNaN(Number(r.cost))) {
+    } else if (typeof r === 'object' && r.cost !== undefined && r.cost !== null && Number.isFinite(Number(r.cost))) {
       storeCost = Number(r.cost);
     } else {
-      storeCost = storeConsumption * unitPrice;
+      const extraGas =
+        utility === 'gas' && typeof r === 'object'
+          ? (Number(r.fluxoCost) || 0) + (Number(r.adjustmentAdd) || 0)
+          : 0;
+      storeCost = roundCurrency(storeConsumption * unitPrice + (Number.isFinite(extraGas) ? extraGas : 0));
     }
 
-    const pctBill = totalBill > 0 ? (storeCost / totalBill) * 100 : 0;
+    const pctBill = totalBill > 0 && Number.isFinite(storeCost) ? (storeCost / totalBill) * 100 : 0;
 
     return {
       key: period,

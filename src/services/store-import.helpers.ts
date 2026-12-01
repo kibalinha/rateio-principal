@@ -82,7 +82,7 @@ function unquoteCell(cell: string): string {
   return trimmed;
 }
 
-function splitCsvRespectingQuotes(line: string): string[] {
+function splitDelimitedRespectingQuotes(line: string, delimiter: string): string[] {
   const result: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -96,7 +96,7 @@ function splitCsvRespectingQuotes(line: string): string[] {
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (ch === ',' && !inQuotes) {
+    } else if (ch === delimiter && !inQuotes) {
       result.push(unquoteCell(current));
       current = '';
     } else {
@@ -118,10 +118,10 @@ export function splitDelimitedLine(line: string): {
     return { parts: line.split('\t').map(unquoteCell), delimiter: '\t' };
   }
   if (line.includes(';')) {
-    return { parts: line.split(';').map(unquoteCell), delimiter: ';' };
+    return { parts: splitDelimitedRespectingQuotes(line, ';'), delimiter: ';' };
   }
   if (line.includes(',')) {
-    return { parts: splitCsvRespectingQuotes(line), delimiter: ',' };
+    return { parts: splitDelimitedRespectingQuotes(line, ','), delimiter: ',' };
   }
   const spaceSplit = line.split(/\s{2,}/).map(unquoteCell).filter(Boolean);
   if (spaceSplit.length >= 2 && spaceSplit.length <= 4) {
@@ -212,11 +212,12 @@ const EXACT_HEADER_TOKENS = new Set([
  * com detecção de cabeçalho sem acentos, votação majoritária de colunas e relatório de linhas ignoradas.
  */
 export function parseMonthlyStoreListText(text: string): ParsedStoreListResult {
-  if (!text || !text.trim()) {
+  const cleanText = (text || '').replace(/^\uFEFF/, '');
+  if (!cleanText.trim()) {
     return { rows: [], skippedLines: [], detectedOrder: 'auto' };
   }
 
-  const rawLines = text.split(/\r?\n/);
+  const rawLines = cleanText.split(/\r?\n/);
 
   let headerLucIdx = -1;
   let headerNameIdx = -1;

@@ -6,7 +6,12 @@ import {
   UtilityType
 } from '../models';
 import { BillTableRow } from '../components/bill-subcomponents.types';
-import { ApportionmentEngineService, parsePtBrNumber } from './apportionment-engine.service';
+import {
+  ApportionmentEngineService,
+  calculateVariationPct,
+  parsePtBrNumber,
+  roundCurrency
+} from './apportionment-engine.service';
 import { isStoreHiddenFromTech, normalizeContract, normalizeLuc, normalizeStoreName } from './store.service';
 import {
   AnomalyType,
@@ -164,8 +169,9 @@ export function createDefaultReading(): StoreReading {
 
 export function getPreviousMonthString(currentMonth: string): string {
   const [year, month] = currentMonth.split('-').map(Number);
-  const date = new Date(year, month - 1 - 1, 1);
-  return date.toISOString().substring(0, 7);
+  if (!year || !month || isNaN(year) || isNaN(month)) return '';
+  const date = new Date(year, month - 2, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
 
 export function resolvePreviousReading(
@@ -208,32 +214,34 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
 
   const unit = type === 'luz' ? 'kWh' : 'm³';
 
+  const parseOptionalVirtual = (raw: unknown): number | undefined => {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+    const num = Number(raw);
+    return Number.isFinite(num) ? Math.max(0, num) : undefined;
+  };
+
   // Se for Gás, pré-calculamos a soma bruta do consumo medido em campo para todas as lojas
   let totalRawGas = 0;
   if (type === 'gas') {
     stores.forEach(s => {
       const d = readingsMap.get(s.id) || createDefaultReading();
       const p = resolvePreviousReading(s, prevReadings);
-      const hasVirtual =
-        d.virtual !== undefined &&
-        d.virtual !== null &&
-        (d.virtual as any) !== '' &&
-        !isNaN(Number(d.virtual));
+      const virtualVal = parseOptionalVirtual(d.virtual);
 
-      if (hasVirtual) {
-        totalRawGas += Number(d.virtual);
+      if (virtualVal !== undefined) {
+        totalRawGas += virtualVal;
       } else {
         const diff = apportionmentEngine.calculateReadingDifference(d.reading || 0, p.reading || 0, !!d.isRollover);
         const adjNum = Number(d.adjustment);
-        const adj = !isNaN(adjNum) && adjNum > 0 ? adjNum : 1.347;
+        const adj = Number.isFinite(adjNum) && adjNum > 0 ? adjNum : 1.347;
         const fcmNum = Number(d.fcm);
-        const mfcm = !isNaN(fcmNum) && fcmNum > 0 ? fcmNum : 1.0727;
+        const mfcm = Number.isFinite(fcmNum) && fcmNum > 0 ? fcmNum : 1.0727;
         totalRawGas += (diff * adj) * mfcm;
       }
     });
   }
 
-  const gasConcessionaria = gasTotalReading || 0;
+  const gasConcessionaria = Number.isFinite(gasTotalReading) && gasTotalReading > 0 ? gasTotalReading : 0;
   const gasFactor =
     type === 'gas' && isGasAuto && gasConcessionaria > 0 && totalRawGas > 0
       ? gasConcessionaria / totalRawGas
@@ -255,44 +263,45 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
       const data = readingsMap.get(store.id) || createDefaultReading();
       const prevData = resolvePreviousReading(store, prevReadings);
 
-      const currentReading = data.reading;
-      const prevReading = prevData.reading;
-      const prevConsumption = prevData.consumption || 0;
-      const prevCost = prevData.cost || 0;
+      const currentReadingNum = Number(data.reading);
+      const currentReading = Number.isFinite(currentReadingNum) ? currentReadingNum : 0;
+      const prevReadingNum = Number(prevData.reading);
+      const prevReading = Number.isFinite(prevReadingNum) ? prevReadingNum : 0;
+      const prevConsumption = Number.isFinite(prevData.consumption) ? prevData.consumption : 0;
+      const prevCost = Number.isFinite(prevData.cost) ? (prevData.cost || 0) : 0;
       const prevReadingMonth = prevData.month || '';
       const constNum = Number(data.constant);
-      const constant = !isNaN(constNum) && constNum > 0 ? constNum : 1;
+      const constant = Number.isFinite(constNum) && constNum > 0 ? constNum : 1;
 
-      if (data.virtual !== undefined && data.virtual !== null && !isNaN(Number(data.virtual))) {
-        virtual = Number(data.virtual);
-      }
+      virtual = parseOptionalVirtual(data.virtual);
 
       const isConfirmed = !!data.anomalyConfirmed;
       const isRollover = !!data.isRollover;
 
       if (type === 'gas') {
         const adjNum = Number(data.adjustment);
-        adjustment = !isNaN(adjNum) && adjNum > 0 ? adjNum : 1.347;
-        adjustmentAdd = Number(data.adjustmentAdd) || 0;
+        adjustment = Number.isFinite(adjNum) && adjNum > 0 ? adjNum : 1.347;
+        const adjAddNum = Number(data.adjustmentAdd);
+        adjustmentAdd = Number.isFinite(adjAddNum) ? adjAddNum : 0;
         const fcmNum = Number(data.fcm);
-        fcm = !isNaN(fcmNum) && fcmNum > 0 ? fcmNum : 1.0727;
-        fluxoCost = Number(data.fluxoCost) || 0;
+        fcm = Number.isFinite(fcmNum) && fcmNum > 0 ? fcmNum : 1.0727;
+        const fluxoNum = Number(data.fluxoCost);
+        fluxoCost = Number.isFinite(fluxoNum) ? fluxoNum : 0;
       } else {
         const adjNum = Number(data.adjustment);
-        adjustment = !isNaN(adjNum) && adjNum > 0 ? adjNum : 1;
+        adjustment = Number.isFinite(adjNum) && adjNum > 0 ? adjNum : 1;
       }
+
+      const diff = apportionmentEngine.calculateReadingDifference(currentReading, prevReading, isRollover);
 
       // Medição bruta de campo (com suporte a virada de relógio e override virtual)
       if (virtual !== undefined) {
         rawConsumption = virtual;
+      } else if (type === 'gas') {
+        const initial = diff * adjustment;
+        rawConsumption = initial * fcm;
       } else {
-        const diff = apportionmentEngine.calculateReadingDifference(currentReading, prevReading, isRollover);
-        if (type === 'gas') {
-          const initial = diff * adjustment;
-          rawConsumption = initial * fcm;
-        } else {
-          rawConsumption = diff * constant * adjustment;
-        }
+        rawConsumption = diff * constant * adjustment;
       }
 
       // Distribuição Proporcional Automática no Gás (100% Rateável)
@@ -302,14 +311,17 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
         consumption = rawConsumption;
       }
 
-      if (prevData.consumption > 0) {
-        variation = ((consumption - prevData.consumption) / prevData.consumption) * 100;
+      const computedVar = calculateVariationPct(consumption, prevConsumption);
+      if (computedVar !== null && Number.isFinite(computedVar)) {
+        variation = computedVar;
       }
 
-      let rawCost = consumption * price;
+      const safePrice = Number.isFinite(price) && price > 0 ? price : 0;
+      let rawCost = consumption * safePrice;
       if (type === 'gas') {
         rawCost += fluxoCost + adjustmentAdd;
       }
+      rawCost = roundCurrency(rawCost);
 
       const excludedFromBill = !!data.excludedFromBill;
       cost = excludedFromBill ? 0 : rawCost;
@@ -318,8 +330,8 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
       const photoRec = meterPhotos[store.id];
       const hasPhoto = !!data.hasPhoto || !!photoRec;
       const photoTimestamp = data.photoTimestamp || photoRec?.capturedAt || '';
-      const isRead = currentReading > 0;
-      const readingDiff = isRead ? currentReading - prevReading : 0;
+      const isRead = currentReading > 0 || (isRollover && prevReading > 0);
+      const readingDiff = isRead ? diff : 0;
 
       const isJustified = !!data.isJustified || (!!note && note.includes('[JUSTIFICADO]'));
       const justificationReason =
@@ -405,6 +417,10 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
     });
 }
 
+export function isBillRowCompleted(item: Pick<BillTableRow, 'isRead' | 'isJustified' | 'virtual'>): boolean {
+  return item.isRead || item.isJustified || item.virtual !== undefined;
+}
+
 export function computeGasDistributionStats(params: {
   utilityType: UtilityType;
   gasTotalReading: number;
@@ -415,16 +431,24 @@ export function computeGasDistributionStats(params: {
 }): GasDistributionStats | null {
   if (params.utilityType !== 'gas') return null;
 
-  const concessionaria = params.gasTotalReading || 0;
+  const concessionaria = Number.isFinite(params.gasTotalReading) ? params.gasTotalReading : 0;
   const rawTotal = params.tableData.reduce(
-    (acc, item) => acc + (item.rawConsumption !== undefined ? item.rawConsumption : item.consumption),
+    (acc, item) => {
+      const val = item.rawConsumption !== undefined ? item.rawConsumption : item.consumption;
+      return acc + (Number.isFinite(val) ? val : 0);
+    },
     0
   );
-  const distributedTotal = params.tableData.reduce((acc, item) => acc + item.consumption, 0);
+  const distributedTotal = params.tableData.reduce(
+    (acc, item) => acc + (Number.isFinite(item.consumption) ? item.consumption : 0),
+    0
+  );
   const diffM3 = concessionaria - rawTotal;
   const diffPct = rawTotal > 0 ? ((concessionaria - rawTotal) / rawTotal) * 100 : 0;
   const factor = concessionaria > 0 && rawTotal > 0 ? concessionaria / rawTotal : 1.0;
-  const costDiff = params.totalBillAmount - params.totalDistributedCost;
+  const totalBill = Number.isFinite(params.totalBillAmount) ? params.totalBillAmount : 0;
+  const distributedCost = Number.isFinite(params.totalDistributedCost) ? params.totalDistributedCost : 0;
+  const costDiff = roundCurrency(totalBill - distributedCost);
 
   return {
     concessionaria,
@@ -435,8 +459,8 @@ export function computeGasDistributionStats(params: {
     factor,
     isEnabled: params.gasAutoDistribute,
     isBalanced: Math.abs(concessionaria - distributedTotal) < 0.01 && concessionaria > 0,
-    totalBill: params.totalBillAmount,
-    totalDistributedCost: params.totalDistributedCost,
+    totalBill,
+    totalDistributedCost: distributedCost,
     costDiff
   };
 }
@@ -448,8 +472,8 @@ export function computePrevMonthAudit(fieldTableData: BillTableRow[]): PrevMonth
       !item.excludedFromBill
   );
 
-  const pendingStores = measuredLastMonth.filter(item => !item.isRead && !item.isJustified);
-  const completedStores = measuredLastMonth.filter(item => item.isRead || item.isJustified);
+  const pendingStores = measuredLastMonth.filter(item => !isBillRowCompleted(item));
+  const completedStores = measuredLastMonth.filter(item => isBillRowCompleted(item));
 
   const sortByRoute = (a: BillTableRow, b: BillTableRow) => {
     const orderA = a.routeOrder !== undefined && a.routeOrder !== null ? a.routeOrder : 9999;
@@ -493,7 +517,7 @@ export function computeClosingChecklist(params: {
 }): ClosingChecklistSummary {
   const list = params.tableData;
   const totalStores = list.length;
-  const readStores = list.filter(item => item.isRead || item.isJustified).length;
+  const readStores = list.filter(item => isBillRowCompleted(item)).length;
   const pendingStores = totalStores - readStores;
   const isComplete = totalStores > 0 && pendingStores === 0;
 
@@ -506,17 +530,17 @@ export function computeClosingChecklist(params: {
   const prevMonthPending = prevAudit.pendingCount;
   const isContinuityComplete = prevAudit.hasPreviousData ? prevMonthPending === 0 : true;
 
-  const billAmount = params.totalBillAmount || 0;
-  const distributed = params.totalDistributedCost || 0;
-  const acCost = params.airConditioningCost || 0;
-  const commonArea = params.commonAreaCost || 0;
-  const totalReconciled = distributed + acCost + commonArea;
-  const diffFinancial = Math.abs(totalReconciled - billAmount);
+  const billAmount = Number.isFinite(params.totalBillAmount) ? params.totalBillAmount : 0;
+  const distributed = Number.isFinite(params.totalDistributedCost) ? params.totalDistributedCost : 0;
+  const acCost = Number.isFinite(params.airConditioningCost) ? params.airConditioningCost : 0;
+  const commonArea = Number.isFinite(params.commonAreaCost) ? params.commonAreaCost : 0;
+  const totalReconciled = roundCurrency(distributed + acCost + commonArea);
+  const diffFinancial = roundCurrency(Math.abs(totalReconciled - billAmount));
   const isReconciled = billAmount > 0 ? diffFinancial <= 0.5 : true;
 
-  const gasConcessionaria = params.gasTotalReading || 0;
+  const gasConcessionaria = Number.isFinite(params.gasTotalReading) ? params.gasTotalReading : 0;
   const isGasAuto = params.gasAutoDistribute;
-  const totalRawGas = list.reduce((acc, row) => acc + (row.rawConsumption || 0), 0);
+  const totalRawGas = list.reduce((acc, row) => acc + (Number.isFinite(row.rawConsumption) ? row.rawConsumption : 0), 0);
   const gasDiff = Math.abs(gasConcessionaria - totalRawGas);
 
   const isLocked = params.isLocked;
@@ -530,7 +554,7 @@ export function computeClosingChecklist(params: {
       readStores,
       pendingStores,
       pendingList: list
-        .filter(i => !i.isRead && !i.isJustified)
+        .filter(i => !isBillRowCompleted(i))
         .map(i => ({ id: i.storeId, luc: i.luc, name: i.storeName, routeOrder: i.routeOrder }))
     },
     continuity: {
@@ -591,9 +615,9 @@ export function filterAndSortBillRows(params: {
   const sortDir = params.sortDirection;
 
   if (filter === 'pending') {
-    list = list.filter(item => !item.isRead && !item.isJustified);
+    list = list.filter(item => !isBillRowCompleted(item));
   } else if (filter === 'completed') {
-    list = list.filter(item => item.isRead || item.isJustified);
+    list = list.filter(item => isBillRowCompleted(item));
   } else if (filter === 'alert') {
     list = list.filter(item => item.hasSuspiciousAlert);
   } else if (filter === 'hidden_tech') {
@@ -602,8 +626,7 @@ export function filterAndSortBillRows(params: {
     list = list.filter(
       item =>
         (item.prevReading > 0 || item.prevConsumption > 0 || (item.prevCost && item.prevCost > 0)) &&
-        !item.isRead &&
-        !item.isJustified &&
+        !isBillRowCompleted(item) &&
         !item.excludedFromBill
     );
   }

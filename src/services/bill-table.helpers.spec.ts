@@ -6,8 +6,10 @@ import {
   computeClosingChecklist,
   computeGasDistributionStats,
   computePrevMonthAudit,
-  filterAndSortBillRows
+  filterAndSortBillRows,
+  getPreviousMonthString
 } from './bill-table.helpers';
+import { computeBillDistributionTotals, computeFieldReadingStats } from './bill-calculator.helpers';
 import { Store, StoreReading } from '../models';
 
 describe('bill-table.helpers', () => {
@@ -177,5 +179,142 @@ describe('bill-table.helpers', () => {
     expect(checklist.reconciliation.passed).toBe(true);
     expect(checklist.readings.pendingStores).toBe(1);
     expect(checklist.canFreeze).toBe(false);
+  });
+
+  it('getPreviousMonthString calcula o mês anterior corretamente sem desvio de fuso horário', () => {
+    expect(getPreviousMonthString('2026-01')).toBe('2025-12');
+    expect(getPreviousMonthString('2026-03')).toBe('2026-02');
+    expect(getPreviousMonthString('2026-11')).toBe('2026-10');
+  });
+
+  it('usa readingDiff consistente com rollover/1ª leitura, reconhece rollover para 0000 e fecha centavos na Área Comum', () => {
+    const unitPrice = engine.calculateUnitPrice(1000, 300); // 3.333333...
+    const readings = new Map<string, StoreReading>([
+      ['s1', { reading: 0, constant: 1, adjustment: 1, calculatedConsumption: 0, isRollover: true, anomalyConfirmed: true }],
+      ['s2', { reading: 10100, constant: 1, adjustment: 1, calculatedConsumption: 0 }]
+    ]);
+    const prevReadings = new Map([
+      ['s1', { reading: 9900, consumption: 90, month: '2026-10' }],
+      ['s2', { reading: 10000, consumption: 90, month: '2026-10' }]
+    ]);
+
+    const rows = buildBillTableRows({
+      stores,
+      utilityType: 'agua',
+      unitPrice,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+
+    // s1: rollover 9900 -> 0000 = 100 m³
+    expect(rows[0].isRead).toBe(true);
+    expect(rows[0].readingDiff).toBe(100);
+    expect(rows[0].cost).toBe(333.33);
+    // s2: 10100 - 10000 = 100 m³
+    expect(rows[1].readingDiff).toBe(100);
+    expect(rows[1].cost).toBe(333.33);
+
+    const totals = computeBillDistributionTotals(rows);
+    expect(totals.distributedCost).toBe(666.66);
+
+    const common = engine.calculateCommonArea(300, 1000, totals.distributedConsumption, totals.distributedCost, 0, 0, false);
+    expect(common.cost).toBe(333.34);
+    expect(Number((totals.distributedCost + common.cost).toFixed(2))).toBe(1000);
+  });
+
+  it('considera lojas com Consumo Virtual (mesmo com leitura 0) como concluídas no checklist, auditoria e filtros', () => {
+    const readings = new Map<string, StoreReading>([
+      ['s1', { reading: 0, constant: 1, adjustment: 1, virtual: 603, calculatedConsumption: 603 }],
+      ['s2', { reading: 0, constant: 1, adjustment: 1, virtual: 0, calculatedConsumption: 0 }]
+    ]);
+    const prevReadings = new Map([
+      ['s1', { reading: 100, consumption: 50, month: '2026-10' }],
+      ['s2', { reading: 200, consumption: 30, month: '2026-10' }]
+    ]);
+
+    const rows = buildBillTableRows({
+      stores,
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+
+    expect(rows[0].consumption).toBe(603);
+    expect(rows[1].consumption).toBe(0);
+
+    const fieldStats = computeFieldReadingStats(rows);
+    expect(fieldStats.read).toBe(2);
+    expect(fieldStats.pending).toBe(0);
+
+    const prevAudit = computePrevMonthAudit(rows);
+    expect(prevAudit.pendingCount).toBe(0);
+    expect(prevAudit.isAllDone).toBe(true);
+
+    const pendingFiltered = filterAndSortBillRows({
+      rows,
+      statusFilter: 'pending',
+      searchQuery: '',
+      sortBy: 'route',
+      sortDirection: 'asc'
+    });
+    expect(pendingFiltered).toHaveLength(0);
+
+    const checklist = computeClosingChecklist({
+      tableData: rows,
+      prevAudit,
+      totalBillAmount: 603,
+      totalDistributedCost: 603,
+      airConditioningCost: 0,
+      commonAreaCost: 0,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null
+    });
+    expect(checklist.readings.passed).toBe(true);
+    expect(checklist.canFreeze).toBe(true);
+  });
+
+  it('trata virtual string vazia de forma consistente no cálculo de gás proporcional', () => {
+    const readings = new Map<string, StoreReading>([
+      ['s1', { reading: 110, constant: 1, adjustment: 1.347, fcm: 1.0727, virtual: '' as any, calculatedConsumption: 0 }],
+      ['s2', { reading: 210, constant: 1, adjustment: 1.347, fcm: 1.0727, calculatedConsumption: 0 }]
+    ]);
+    const prevReadings = new Map([
+      ['s1', { reading: 100, consumption: 10, month: '2026-10' }],
+      ['s2', { reading: 200, consumption: 10, month: '2026-10' }]
+    ]);
+
+    const rows = buildBillTableRows({
+      stores,
+      utilityType: 'gas',
+      unitPrice: 10,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 100,
+      gasAutoDistribute: true,
+      apportionmentEngine: engine
+    });
+
+    expect(rows[0].virtual).toBeUndefined();
+    expect(rows[0].consumption).toBeCloseTo(50, 4);
+    expect(rows[1].consumption).toBeCloseTo(50, 4);
   });
 });

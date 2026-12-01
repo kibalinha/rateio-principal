@@ -101,8 +101,10 @@ export function normalizeHeaderText(val: unknown): string {
  * "Ajuste88" -> "ajuste", "Cons. Virtual87" -> "cons. virtual", "Rec. Fluxo92" -> "rec. fluxo").
  */
 function stripExcelAutoNumberSuffix(normHeader: string): string {
-  // Não altera cabeçalhos sintéticos ("coluna 1") nem "bss-1" / "bss1"
-  if (/^(coluna\s+\d+|bss[\s-]*\d+)$/i.test(normHeader)) return normHeader;
+  // Não altera cabeçalhos sintéticos ("coluna 1"), "bss-1"/"bss1" nem a unidade "m3"
+  if (/^(coluna\s+\d+|bss[\s-]*\d+)$/i.test(normHeader) || /\bm3$/i.test(normHeader)) {
+    return normHeader;
+  }
   return normHeader.replace(/([a-z)%$])\d+$/i, '$1').trim();
 }
 
@@ -110,11 +112,29 @@ export function parseCellNumber(val: unknown): number | null {
   if (val === undefined || val === null) return null;
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
   const str = String(val).trim();
-  if (!str || str === '-' || str === '—' || str === 'N/A' || str === '#DIV/0!' || str === '#VALUE!' || str === '#REF!') {
+  if (
+    !str ||
+    str === '-' ||
+    str === '—' ||
+    str === 'N/A' ||
+    str === '#DIV/0!' ||
+    str === '#VALUE!' ||
+    str === '#REF!' ||
+    str === '#N/A' ||
+    str === '#NAME?' ||
+    str === '#NUM!' ||
+    str === '#NULL!'
+  ) {
     return null;
   }
-  const hasDigit = /\d/.test(str);
-  if (!hasDigit) return null;
+  if (/^[+-]?\d+(?:\.\d+)?e[+-]?\d+$/i.test(str)) {
+    const sci = Number(str);
+    return Number.isFinite(sci) ? sci : null;
+  }
+  // Rejeita textos alfanuméricos não numéricos (ex: "LOJA 2", "1001/1002", "2026-11", "BSS-1")
+  if (!/^(?:R\$\s*)?[+-]?\s*\d[\d.,]*\s*(?:%|kWh|m³|m3)?$/i.test(str)) {
+    return null;
+  }
   const parsed = parsePtBrNumber(str);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -664,6 +684,8 @@ export function extractBillSummaryForBlock(
         acConsumption = next2;
       } else if (next1 !== null && next1 > 1.5) {
         acConsumption = next1;
+      } else if (normLabel.includes('consumo') && val !== null && val > 0) {
+        acConsumption = val;
       }
     }
   }
@@ -947,9 +969,12 @@ export function extractSmartTableFromGrid(
       selectedBlock = monthBlocks.find(b => b.id === options.requestedBlockId) || null;
     }
     if (!selectedBlock && options.selectedMonth) {
-      const mPart = Number(options.selectedMonth.split('-')[1]);
+      const [yPart, mPart] = options.selectedMonth.split('-').map(Number);
       if (!isNaN(mPart) && mPart >= 1 && mPart <= 12) {
-        selectedBlock = monthBlocks.find(b => b.monthNumber === mPart) || null;
+        selectedBlock =
+          (!isNaN(yPart) ? monthBlocks.find(b => b.year === yPart && b.monthNumber === mPart) : undefined) ||
+          monthBlocks.find(b => b.monthNumber === mPart) ||
+          null;
       }
     }
     if (!selectedBlock) {

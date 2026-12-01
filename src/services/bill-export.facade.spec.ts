@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as XLSX from 'xlsx';
 import { BillExportFacade, BillExportSnapshot } from './bill-export.facade';
+import { ReportExportService } from './report-export.service';
 import { MeterPhotoRecord } from '../models';
 import { BillTableRow } from '../components/bill-subcomponents.types';
 
@@ -264,5 +266,77 @@ describe('BillExportFacade', () => {
 
     facade.closeStoreVoucher();
     expect(facade.showVoucherModal()).toBe(false);
+  });
+
+  it('buildCsvContent e buildCalculatorWorkbook tratam Consumo Virtual como Concluída e exportam Ajuste (x) no Gás', () => {
+    const virtualRow = makeTableRow({
+      storeId: 's-virt',
+      luc: 'L-2120',
+      storeName: 'C&A',
+      currentReading: 0,
+      prevReading: 1000,
+      isRead: false,
+      virtual: 603,
+      consumption: 603,
+      rawConsumption: 603,
+      adjustment: 1.266,
+      adjustmentAdd: 1.5,
+      fcm: 1.0727,
+      fluxoCost: 0,
+      cost: 604.5,
+      originalCost: 604.5
+    });
+
+    const csv = facade.buildCsvContent(
+      makeSnapshot({
+        utilityType: 'gas',
+        tableData: [virtualRow],
+        totalDistributedCost: 604.5,
+        totalStoreConsumption: 603
+      })
+    );
+    expect(csv).toContain(';Não;Concluída;');
+
+    const reportExport = new ReportExportService();
+    const wb = reportExport.buildCalculatorWorkbook(
+      facade.buildExcelOptions(
+        makeSnapshot({
+          utilityType: 'gas',
+          tableData: [virtualRow],
+          totalDistributedCost: 604.5,
+          totalStoreConsumption: 603,
+          totalBill: 604.5,
+          airConditioningCost: 0,
+          commonAreaCost: 0
+        })
+      )
+    );
+
+    const sheet = wb.Sheets['Rateio das Lojas'];
+    const rows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet);
+    expect(rows[0]['Ajuste (x)']).toBe(1.266);
+    expect(rows[0]['Ajuste Adic. (R$)']).toBe(1.5);
+    expect(rows[0]['Status da Leitura']).toBe('Concluída');
+    expect(rows[1]['LUC']).toBe('TOTAL');
+    expect(rows[1]['Ajuste Adic. (R$)']).toBe(1.5);
+    expect(rows[1]['Consumo Virtual']).toBe(603);
+  });
+
+  it('buildStoreVoucherData calcula readingDiff positivo em virada de medidor quando readingDiff não veio preenchido', () => {
+    const row = makeTableRow({
+      prevReading: 9950,
+      currentReading: 50,
+      isRollover: true
+    });
+    delete (row as any).readingDiff;
+
+    const voucher = facade.buildStoreVoucherData(row, {
+      utilityType: 'agua',
+      month: '2026-11',
+      unitPrice: 10,
+      meterPhotos: {}
+    });
+
+    expect(voucher.readingDiff).toBe(100);
   });
 });

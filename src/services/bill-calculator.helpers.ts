@@ -7,8 +7,8 @@ import {
 } from '../models';
 import { BillTableRow } from '../components/bill-subcomponents.types';
 import { normalizeLuc } from './store.service';
-import { parsePtBrNumber } from './apportionment-engine.service';
-import { createDefaultCostItems, createDefaultReading } from './bill-table.helpers';
+import { parsePtBrNumber, roundCurrency } from './apportionment-engine.service';
+import { createDefaultCostItems, createDefaultReading, isBillRowCompleted } from './bill-table.helpers';
 
 export interface UtilityStatCount {
   total: number;
@@ -317,7 +317,7 @@ export function seedPreviousMonthBaselineReadings(params: {
 
 export function computeFieldReadingStats(rows: BillTableRow[]): FieldReadingStats {
   const total = rows.length;
-  const read = rows.filter(r => r.isRead || r.isJustified).length;
+  const read = rows.filter(r => isBillRowCompleted(r)).length;
   const pending = total - read;
   const alerts = rows.filter(r => r.validationAlert?.hasAlert && !r.anomalyConfirmed && r.isRead).length;
   const progress = total > 0 ? Math.round((read / total) * 100) : 0;
@@ -333,25 +333,29 @@ export function computeBillDistributionTotals(rows: BillTableRow[]): BillDistrib
   let excludedSapCount = 0;
 
   for (const item of rows) {
-    physicalConsumption += item.consumption;
-    const origCost = item.originalCost !== undefined ? item.originalCost : item.cost;
+    const safeCons = Number.isFinite(item.consumption) ? item.consumption : 0;
+    const rawOrig = item.originalCost !== undefined ? item.originalCost : item.cost;
+    const origCost = Number.isFinite(rawOrig) ? rawOrig : 0;
+    const safeCost = Number.isFinite(item.cost) ? item.cost : 0;
+
+    physicalConsumption += safeCons;
     physicalCost += origCost;
 
     if (item.excludedFromBill) {
       excludedSapCost += origCost;
       excludedSapCount += 1;
     } else {
-      distributedConsumption += item.consumption;
-      distributedCost += item.cost;
+      distributedConsumption += safeCons;
+      distributedCost += safeCost;
     }
   }
 
   return {
     physicalConsumption,
-    physicalCost,
+    physicalCost: roundCurrency(physicalCost),
     distributedConsumption,
-    distributedCost,
-    excludedSapCost,
+    distributedCost: roundCurrency(distributedCost),
+    excludedSapCost: roundCurrency(excludedSapCost),
     excludedSapCount
   };
 }

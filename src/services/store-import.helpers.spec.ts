@@ -147,4 +147,18 @@ describe('store-import.helpers', () => {
     expect(parsed.skippedLines[0].lineNumber).toBe(2);
     expect(parsed.skippedLines[1].lineNumber).toBe(4);
   });
+
+  it('remove BOM UTF-8 no cabeçalho e respeita ponto-e-vírgula dentro de aspas', () => {
+    const bomCsv = [
+      '\uFEFFLUC;Contrato;Nome',
+      '101;12345;"LOJA A; FILIAL 1"'
+    ].join('\n');
+
+    const parsed = parseMonthlyStoreListText(bomCsv);
+    expect(parsed.detectedOrder).toBe('header');
+    expect(parsed.skippedLines).toHaveLength(0);
+    expect(parsed.rows).toEqual([
+      { luc: '101', contrato: '12345', name: 'LOJA A; FILIAL 1' }
+    ]);
+  });
 });

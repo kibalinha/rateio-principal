@@ -293,5 +293,38 @@ describe('store-report.helpers', () => {
       expect(chartData[0].cost).toBe(0);
       expect(chartData[0].pctBill).toBe(0);
     });
+
+    it('inclui fluxoCost e adjustmentAdd no fallback de custo do Gás e protege contra NaN', () => {
+      const store = makeStore({ id: 's1', usesGas: true });
+      const allData: Record<string, BillData> = {
+        'gas_2026-01': makeBill({
+          consumptionInput: 100,
+          costItems: [{ id: '1', name: 'Gás', value: 1000 }],
+          readings: {
+            s1: makeReading({
+              calculatedConsumption: 20,
+              fluxoCost: 15.5,
+              adjustmentAdd: 2.25
+            })
+          }
+        })
+      };
+
+      const chartData = buildStoreChartData({
+        store,
+        utility: 'gas',
+        startPeriod: '2026-01',
+        endPeriod: '2026-01',
+        allData,
+        monthlyLists: {},
+        allStores: [store],
+        allPeriods: ['2026-01'],
+        reportPhotos: {}
+      });
+
+      expect(chartData).toHaveLength(1);
+      expect(chartData[0].unitPrice).toBe(10);
+      expect(chartData[0].cost).toBe(217.75);
+    });
   });
 });

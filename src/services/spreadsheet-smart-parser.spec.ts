@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import {
   parseTextToGrid,
+  parseCellNumber,
   extractSheetsFromWorkbook,
   chooseBestSheetIndex,
   extractSmartTableFromGrid,
@@ -339,5 +340,29 @@ describe('spreadsheet-smart-parser', () => {
     expect(monthly.isMultiMonthMatrix).toBe(true);
     expect(monthly.rows.length).toBe(3);
     expect(monthly.activeOnlyRows.map(r => r.luc)).toEqual(['1078', '1095/1096']);
+  });
+
+  it('parseCellNumber rejeita textos com dígitos (LOJA 2, 1001/1002, #NUM!) e aceita notação científica/moeda/unidade', () => {
+    expect(parseCellNumber('LOJA 2')).toBeNull();
+    expect(parseCellNumber('1001/1002')).toBeNull();
+    expect(parseCellNumber('2026-11')).toBeNull();
+    expect(parseCellNumber('#NUM!')).toBeNull();
+    expect(parseCellNumber('Valor conta CEEE BSS-1')).toBeNull();
+
+    expect(parseCellNumber('R$ 1.234,56')).toBe(1234.56);
+    expect(parseCellNumber('-1.5e-6')).toBeCloseTo(-1.5e-6, 12);
+    expect(parseCellNumber('45 m³')).toBe(45);
+    expect(parseCellNumber(Infinity)).toBeNull();
+  });
+
+  it('preserva cabeçalho "Consumo m3" sem remover o 3 da unidade ao detectar tabela', () => {
+    const grid = [
+      ['LUC', 'Loja', 'Leitura Atual', 'Consumo m3'],
+      ['101', 'Café', 120, 20]
+    ];
+    const extracted = extractSmartTableFromGrid(grid, { utilityType: 'agua' });
+    expect(extracted.headerRowIndex).toBe(0);
+    expect(extracted.suggestedMappings['luc']).toBe('LUC');
+    expect(extracted.suggestedMappings['reading']).toBe('Leitura Atual');
   });
 });

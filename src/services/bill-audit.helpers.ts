@@ -150,7 +150,14 @@ export function computeHistoricalStats(params: {
     const parts = key.split('_');
     if (parts.length === 2) {
       const [bType, bMonth] = parts;
-      if (bType === type && bMonth && bMonth !== currentMonth && isMonthValidForType(bMonth) && bill.readings) {
+      if (
+        bType === type &&
+        bMonth &&
+        /^\d{4}-\d{2}$/.test(bMonth) &&
+        bMonth < currentMonth &&
+        isMonthValidForType(bMonth) &&
+        bill.readings
+      ) {
         const allowedIds = hasAnyMonthlyListsForType
           ? new Set(monthlyStoreLists[`${prefix}${bMonth}`] || [])
           : null;
@@ -359,23 +366,21 @@ export function evaluateReadingAnomaly(input: ReadingAnomalyInput): ReadingAnoma
   const isNegative = isRead && prevReading > 0 && currentReading < prevReading && !isRollover;
 
   // 2. Alerta de Suspeita de Vazamento / Salto Abrupto (>= 3x a média histórica da loja)
-  const is3xJump = isRead && !isNegative && (
-    (avgCons > 0 && consumption >= avgCons * 3 && consumption >= 12) ||
-    (prevConsumption > 0 && consumption >= prevConsumption * 3 && consumption >= 12)
-  );
+  const is3xAvg = avgCons > 0 && consumption >= avgCons * 3 && consumption >= 12;
+  const is3xPrev = prevConsumption > 0 && consumption >= prevConsumption * 3 && consumption >= 12;
+  const is3xJump = isRead && !isNegative && (is3xAvg || is3xPrev);
 
   // 3. Alerta de Suspeita de Zero a Mais / Salto Extremo (>= 5x da média)
-  const isExtremeJump = isRead && !isNegative && (
-    (avgCons > 0 && consumption >= avgCons * 5 && consumption >= 25) ||
-    (prevConsumption > 0 && consumption >= prevConsumption * 5 && consumption >= 25)
-  );
+  const isExtremeAvg = avgCons > 0 && consumption >= avgCons * 5 && consumption >= 25;
+  const isExtremePrev = prevConsumption > 0 && consumption >= prevConsumption * 5 && consumption >= 25;
+  const isExtremeJump = isRead && !isNegative && (isExtremeAvg || isExtremePrev);
 
   // 4. Alerta de Relógio Parado por 2 meses seguidos (loja ativa com 0 no mês anterior E agora)
-  const is2MonthsZero = isRead && storeActive && prevReading > 0 &&
+  const is2MonthsZero = isRead && !isNegative && storeActive && prevReading > 0 &&
     (currentReading === prevReading || consumption === 0) && prevMonthZero;
 
   // 5. Alerta de Consumo Zero no mês atual (loja ativa)
-  const isZeroThisMonth = isRead && storeActive && prevReading > 0 &&
+  const isZeroThisMonth = isRead && !isNegative && storeActive && prevReading > 0 &&
     (currentReading === prevReading || consumption === 0) && !is2MonthsZero;
 
   // 6. Alerta de Dígitos a Mais: leitura com mais dígitos que a anterior sem ser uma virada natural
@@ -408,13 +413,15 @@ export function evaluateReadingAnomaly(input: ReadingAnomalyInput): ReadingAnoma
     alertType = 'typo_extreme';
     alertBadge = isConfirmed ? '✓ Salto Auditado' : '🚨 Zero a Mais?';
     alertTitle = '🚨 Suspeita de Zero a Mais (Salto Extremo)';
-    const mult = avgCons > 0 ? (consumption / avgCons).toFixed(1) : (consumption / prevConsumption).toFixed(1);
-    alertMessage = `Atenção: Consumo desta loja deu ${consumption.toFixed(1)} ${unit} (a média é ${avgCons.toFixed(1)} ${unit}, salto de ${mult}x). Confira no visor do relógio se não digitou um zero extra no final!`;
+    const refExtreme = isExtremeAvg ? avgCons : prevConsumption;
+    const mult = refExtreme > 0 ? (consumption / refExtreme).toFixed(1) : '0.0';
+    alertMessage = `Atenção: Consumo desta loja deu ${consumption.toFixed(1)} ${unit} (a média é ${refExtreme.toFixed(1)} ${unit}, salto de ${mult}x). Confira no visor do relógio se não digitou um zero extra no final!`;
   } else if (is3xJump) {
     alertType = 'leak_suspect';
     alertBadge = isConfirmed ? '✓ Salto Auditado' : '⚠️ Salto >3x (Vazamento?)';
     alertTitle = '⚠️ Suspeita de Vazamento / Salto Abrupto (>3x Média)';
-    alertMessage = `Atenção: Consumo desta loja deu ${consumption.toFixed(1)} ${unit} (a média histórica é ${avgCons.toFixed(1)} ${unit}). Deseja confirmar ou conferir o relógio no local?`;
+    const ref3x = is3xAvg ? avgCons : prevConsumption;
+    alertMessage = `Atenção: Consumo desta loja deu ${consumption.toFixed(1)} ${unit} (a média histórica é ${ref3x.toFixed(1)} ${unit}). Deseja confirmar ou conferir o relógio no local?`;
   } else if (isDigitsMismatch) {
     alertType = 'digits_mismatch';
     alertBadge = isConfirmed ? '✓ Dígitos Auditados' : '🔢 Dígito a Mais?';

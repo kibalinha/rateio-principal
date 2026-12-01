@@ -180,6 +180,29 @@ describe('bill-audit.helpers', () => {
       expect(res.validationAlert.badgeLabel).toBe('⚠️ Consumo Zero');
     });
 
+    it('não marca isZeroActive em leitura negativa e usa o baseline correto na mensagem de salto', () => {
+      const negRes = evaluateReadingAnomaly(makeAnomalyInput({
+        prevReading: 500,
+        currentReading: 450,
+        consumption: 0,
+        prevMonthZero: true
+      }));
+      expect(negRes.isNegative).toBe(true);
+      expect(negRes.isZeroThisMonth).toBe(false);
+      expect(negRes.is2MonthsZero).toBe(false);
+      expect(negRes.isZeroActive).toBe(false);
+
+      const prevJumpRes = evaluateReadingAnomaly(makeAnomalyInput({
+        prevReading: 100,
+        currentReading: 130,
+        consumption: 30,
+        histAvgConsumption: 100,
+        prevConsumption: 5
+      }));
+      expect(prevJumpRes.isExtremeJump).toBe(true);
+      expect(prevJumpRes.validationAlert.message).toContain('salto de 6.0x');
+    });
+
     it('limpa severidade e hasUnconfirmedAlert quando anomalia é confirmada', () => {
       const res = evaluateReadingAnomaly(makeAnomalyInput({
         prevReading: 500,
@@ -257,6 +280,30 @@ describe('bill-audit.helpers', () => {
       // Para Sephora, 2026-10 tinha virtual=1633 (válido), entra na média com 2026-11
       expect(stats.get('luz-v')?.count).toBe(2);
       expect(stats.get('luz-v')?.avgConsumption).toBeCloseTo((1633 + 14084) / 2, 2);
+    });
+
+    it('ignora meses futuros ao auditar um mês histórico anterior', () => {
+      const store = makeStore({ id: 's1', luc: '101', name: 'Loja' });
+      const allData: Record<string, BillData> = {
+        'agua_2026-09': makeBill({ s1: { calculatedConsumption: 20 } }),
+        'agua_2026-10': makeBill({ s1: { calculatedConsumption: 25 } }),
+        'agua_2026-11': makeBill({ s1: { calculatedConsumption: 999 } })
+      };
+
+      const stats = computeHistoricalStats({
+        allData,
+        type: 'agua',
+        currentMonth: '2026-10',
+        prevMonth: '2026-09',
+        activeStores: [store],
+        allStores: [store]
+      });
+
+      expect(stats.get('s1')).toEqual({
+        avgConsumption: 20,
+        count: 1,
+        prevMonthZero: false
+      });
     });
   });
 

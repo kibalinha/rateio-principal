@@ -3,7 +3,7 @@ import { StoreService, generateUUID, isStoreHiddenFromTech } from './store.servi
 import { HistoryService } from './history.service';
 import { AuthService } from './auth.service';
 import { IndexedDbService } from './indexed-db.service';
-import { ApportionmentEngineService, parsePtBrNumber, formatPtBrInput } from './apportionment-engine.service';
+import { ApportionmentEngineService, parsePtBrNumber, formatPtBrInput, roundCurrency } from './apportionment-engine.service';
 import { BillOcrPhotoFacade } from './bill-ocr-photo.facade';
 import { BillExportFacade, BillExportSnapshot, StoreVoucherContext } from './bill-export.facade';
 import {
@@ -23,6 +23,7 @@ import {
   createDefaultReading,
   filterAndSortBillRows,
   getPreviousMonthString,
+  isBillRowCompleted,
   sanitizeReadingFieldValue
 } from './bill-table.helpers';
 import {
@@ -64,7 +65,7 @@ export class BillCalculatorFacade {
 
   // Core Selection State
   readonly utilityType = signal<UtilityType>('luz');
-  readonly selectedMonth = signal<string>(new Date().toISOString().substring(0, 7));
+  readonly selectedMonth = signal<string>(getCurrentYearMonth());
 
   readonly selectedMonthFormatted = computed(() =>
     this.billExportFacade.formatMonthLong(this.selectedMonth())
@@ -349,7 +350,7 @@ export class BillCalculatorFacade {
   readonly fieldStats = computed(() => {
     const list = this.fieldTableData();
     const total = list.length;
-    const completed = list.filter(item => item.isRead || item.isJustified).length;
+    const completed = list.filter(item => isBillRowCompleted(item)).length;
     const pending = total - completed;
     const alerts = list.filter(item => item.hasSuspiciousAlert).length;
     const progressPct = total > 0 ? Math.round((completed / total) * 100) : 0;
@@ -360,20 +361,26 @@ export class BillCalculatorFacade {
 
   readonly airConditioningConsumption = computed(() => this.currentACConsumption());
   readonly airConditioningCost = computed(
-    () => this.airConditioningConsumption() * this.calculatedUnitPrice()
+    () => roundCurrency(this.apportionmentEngine.calculateAirConditioningCost(
+      this.airConditioningConsumption(),
+      this.calculatedUnitPrice()
+    ))
   );
 
-  readonly commonArea = computed(() =>
-    this.apportionmentEngine.calculateCommonArea(
+  readonly commonArea = computed(() => {
+    const hasExcludedGasTransfer =
+      this.excludedSapCount() > 0 && (this.excludedSapCost() > 0 || this.totalDistributedConsumption() > 0);
+    const isGasProportional = this.utilityType() === 'gas' && this.gasAutoDistribute() && !hasExcludedGasTransfer;
+    return this.apportionmentEngine.calculateCommonArea(
       this.totalConsumption(),
       this.totalBillAmount(),
       this.totalDistributedConsumption(),
       this.totalDistributedCost(),
       this.airConditioningConsumption(),
       this.airConditioningCost(),
-      this.utilityType() === 'gas' && this.gasAutoDistribute()
-    )
-  );
+      isGasProportional
+    );
+  });
 
   readonly commonAreaConsumption = computed(() => this.commonArea().consumption);
   readonly commonAreaCost = computed(() => this.commonArea().cost);
@@ -421,7 +428,7 @@ export class BillCalculatorFacade {
   });
 
   readonly stepReadCount = computed(
-    () => this.fieldTableData().filter(s => s.isRead || s.isJustified).length
+    () => this.fieldTableData().filter(s => isBillRowCompleted(s)).length
   );
 
   readonly stepProgressPercent = computed(() => {
@@ -485,6 +492,7 @@ export class BillCalculatorFacade {
       this.luzConsumption();
       this.aguaTotalReading();
       this.gasTotalReading();
+      this.gasAutoDistribute();
       this.currentACConsumption();
       this.readings();
 
@@ -599,8 +607,9 @@ export class BillCalculatorFacade {
   }
 
   getPercentage(cost: number): string {
-    if (this.totalBillAmount() === 0) return '0.0';
-    return ((cost / this.totalBillAmount()) * 100).toFixed(2);
+    const total = this.totalBillAmount();
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(cost)) return '0.0';
+    return ((cost / total) * 100).toFixed(2);
   }
 
   // --- EXCEL IMPORT ---
@@ -640,10 +649,12 @@ export class BillCalculatorFacade {
       if (!resolvedId) return;
 
       const current = currentReadingsMap.get(resolvedId) || createDefaultReading();
+      const readingChanged = item.reading !== current.reading;
       const updated: StoreReading = {
         ...current,
         reading: item.reading,
-        calculatedConsumption: item.calculatedConsumption
+        calculatedConsumption: item.calculatedConsumption,
+        ...(readingChanged ? { anomalyConfirmed: false, isRollover: false } : {})
       };
 
       if (item.constant !== undefined) updated.constant = item.constant;
@@ -753,7 +764,8 @@ export class BillCalculatorFacade {
     };
 
     this.historyService.saveBill(type, month, dataToSave);
-    this.lastSaved.set(dataToSave.lastUpdated);
+    const persisted = this.historyService.getBill(type, month);
+    this.lastSaved.set(persisted?.lastUpdated || dataToSave.lastUpdated);
     this.saveStatus.set('saved');
 
     setTimeout(() => {
@@ -1047,7 +1059,7 @@ export class BillCalculatorFacade {
     if (curr < list.length - 1) {
       this.stepIndex.set(curr + 1);
     } else {
-      const pendingIdx = list.findIndex(item => !item.isRead && !item.isJustified);
+      const pendingIdx = list.findIndex(item => !isBillRowCompleted(item));
       if (pendingIdx !== -1) {
         this.stepIndex.set(pendingIdx);
         this.indexedDb.showToast(`🏁 Fim da rota! Saltando para pendente: ${list[pendingIdx].luc}`);
@@ -1066,12 +1078,12 @@ export class BillCalculatorFacade {
   jumpToNextPending() {
     const list = this.fieldTableData();
     const current = this.stepIndex();
-    const nextIdx = list.findIndex((item, idx) => idx > current && !item.isRead && !item.isJustified);
+    const nextIdx = list.findIndex((item, idx) => idx > current && !isBillRowCompleted(item));
     if (nextIdx !== -1) {
       this.stepIndex.set(nextIdx);
       return;
     }
-    const wrapIdx = list.findIndex(item => !item.isRead && !item.isJustified);
+    const wrapIdx = list.findIndex(item => !isBillRowCompleted(item));
     if (wrapIdx !== -1) {
       this.stepIndex.set(wrapIdx);
     }

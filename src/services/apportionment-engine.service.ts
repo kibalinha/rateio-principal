@@ -50,6 +50,15 @@ export interface RateioSummaryResult {
  */
 
 /**
+ * Arredonda valores monetários para 2 casas decimais (centavos), evitando -0 e NaN/Infinity.
+ */
+export function roundCurrency(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
  * Converte string numérica no padrão pt-BR (ex: "994.683", "1.114.768,50", "56,89") para number.
  * Trata ponto seguido de 3 dígitos (ex: "994.683", "56.890") ou múltiplos pontos como separador de milhar.
  */
@@ -58,7 +67,7 @@ export function parsePtBrNumber(
   options?: { preferDecimalDot?: boolean }
 ): number {
   if (raw === null || raw === undefined) return 0;
-  if (typeof raw === 'number') return isNaN(raw) ? 0 : raw;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
 
   const cleaned = String(raw).trim().replace(/[^\d.,-]/g, '');
   if (!cleaned || cleaned === '-') return 0;
@@ -82,14 +91,14 @@ export function parsePtBrNumber(
     const firstPartDigits = parts[0].replace('-', '');
     if (options?.preferDecimalDot && parts.length === 2) {
       normalized = cleaned;
-    } else if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && firstPartDigits !== '0')) {
-      // Múltiplos pontos (ex: 1.114.768) ou ponto único seguido de exatamente 3 dígitos (ex: 994.683, 56.890, exceto 0.xxx)
+    } else if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && firstPartDigits !== '' && firstPartDigits !== '0')) {
+      // Múltiplos pontos (ex: 1.114.768) ou ponto único seguido de exatamente 3 dígitos (ex: 994.683, 56.890, exceto 0.xxx e .xxx)
       normalized = cleaned.replace(/\./g, '');
     }
   }
 
   const parsed = parseFloat(normalized);
-  return isNaN(parsed) ? 0 : parsed;
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 /**
@@ -97,7 +106,7 @@ export function parsePtBrNumber(
  */
 export function formatPtBrInput(value: number | null | undefined, maxDecimals: number = 4): string {
   const num = Number(value);
-  if (isNaN(num) || num === 0) return '0';
+  if (!Number.isFinite(num) || num === 0) return '0';
   return num.toLocaleString('pt-BR', {
     minimumFractionDigits: 0,
     maximumFractionDigits: maxDecimals,
@@ -105,7 +114,9 @@ export function formatPtBrInput(value: number | null | undefined, maxDecimals: n
 }
 
 export function calculateUnitPrice(totalBillAmount: number, totalConsumption: number): number {
-  if (!totalBillAmount || !totalConsumption || totalConsumption <= 0 || totalBillAmount <= 0) return 0;
+  if (!Number.isFinite(totalBillAmount) || !Number.isFinite(totalConsumption) || totalConsumption <= 0 || totalBillAmount <= 0) {
+    return 0;
+  }
   return totalBillAmount / totalConsumption;
 }
 
@@ -115,13 +126,13 @@ export function calculateReadingDifference(
   isRollover: boolean = false,
   meterCapacity?: number
 ): number {
-  const curr = Number(currentReading) || 0;
-  const prev = Number(prevReading) || 0;
+  const curr = Number(currentReading);
+  const prev = Number(prevReading);
 
   // Regra de 1ª Leitura / Mês-Base: sem leitura anterior válida (> 0), o ponteiro acumulado do medidor
   // serve apenas como referência inicial para o próximo mês e nunca deve ser cobrado como consumo.
-  // Caso precise faturar no 1º mês, utiliza-se o campo "Consumo Virtual".
-  if (prev <= 0) {
+  // Leituras inválidas (NaN/Infinity/negativas) também retornam 0.
+  if (!Number.isFinite(curr) || !Number.isFinite(prev) || prev <= 0 || curr < 0) {
     return 0;
   }
 
@@ -166,7 +177,13 @@ export function calculateGasFactor(
   totalRawGas: number, 
   isGasAuto: boolean = true
 ): number {
-  if (isGasAuto && gasConcessionaria > 0 && totalRawGas > 0) {
+  if (
+    isGasAuto &&
+    Number.isFinite(gasConcessionaria) &&
+    Number.isFinite(totalRawGas) &&
+    gasConcessionaria > 0 &&
+    totalRawGas > 0
+  ) {
     return gasConcessionaria / totalRawGas;
   }
   return 1.0;
@@ -178,13 +195,12 @@ export function calculateStoreConsumption(params: StoreConsumptionParams): Store
     currentReading,
     prevReading,
     isRollover = false,
-    adjustmentAdd = 0,
     gasFactor = 1.0,
     isGasAuto = false
   } = params;
 
   const constNum = Number(params.constant);
-  const constant = (!isNaN(constNum) && constNum > 0) ? constNum : 1.0;
+  const constant = (Number.isFinite(constNum) && constNum > 0) ? constNum : 1.0;
 
   const adjNum = Number(params.adjustment);
   const fcmNum = Number(params.fcm);
@@ -193,19 +209,26 @@ export function calculateStoreConsumption(params: StoreConsumptionParams): Store
   let fcm: number;
 
   if (utilityType === 'gas') {
-    adjustment = (!isNaN(adjNum) && adjNum > 0) ? adjNum : 1.347;
-    fcm = (!isNaN(fcmNum) && fcmNum > 0) ? fcmNum : 1.0727;
+    adjustment = (Number.isFinite(adjNum) && adjNum > 0) ? adjNum : 1.347;
+    fcm = (Number.isFinite(fcmNum) && fcmNum > 0) ? fcmNum : 1.0727;
   } else {
-    adjustment = (!isNaN(adjNum) && adjNum > 0) ? adjNum : 1.0;
+    adjustment = (Number.isFinite(adjNum) && adjNum > 0) ? adjNum : 1.0;
     fcm = 1.0;
   }
 
-  const hasVirtual = params.virtual !== undefined && params.virtual !== null && !isNaN(Number(params.virtual));
+  const rawVirtual = params.virtual;
+  const virtualNum = Number(rawVirtual);
+  const hasVirtual =
+    rawVirtual !== undefined &&
+    rawVirtual !== null &&
+    String(rawVirtual).trim() !== '' &&
+    Number.isFinite(virtualNum);
+
   let diff = 0;
   let rawConsumption = 0;
 
   if (hasVirtual) {
-    rawConsumption = Number(params.virtual);
+    rawConsumption = Math.max(0, virtualNum);
   } else {
     diff = calculateReadingDifference(currentReading, prevReading, isRollover);
 
@@ -218,7 +241,7 @@ export function calculateStoreConsumption(params: StoreConsumptionParams): Store
   }
 
   let consumption = rawConsumption;
-  if (utilityType === 'gas' && isGasAuto && gasFactor > 0) {
+  if (utilityType === 'gas' && isGasAuto && Number.isFinite(gasFactor) && gasFactor > 0) {
     consumption = rawConsumption * gasFactor;
   }
 
@@ -231,12 +254,17 @@ export function calculateStoreConsumption(params: StoreConsumptionParams): Store
 }
 
 export function calculateStoreCost(consumption: number, unitPrice: number, additionalCost: number = 0): number {
-  const base = (!consumption || consumption <= 0 || !unitPrice || unitPrice <= 0) ? 0 : consumption * unitPrice;
-  return base + (additionalCost || 0);
+  const safeCons = Number.isFinite(consumption) && consumption > 0 ? consumption : 0;
+  const safePrice = Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : 0;
+  const safeAdd = Number.isFinite(additionalCost) ? additionalCost : 0;
+  const base = safeCons * safePrice;
+  return base + safeAdd;
 }
 
 export function calculateAirConditioningCost(acConsumption: number, unitPrice: number): number {
-  if (!acConsumption || acConsumption <= 0 || !unitPrice || unitPrice <= 0) return 0;
+  if (!Number.isFinite(acConsumption) || !Number.isFinite(unitPrice) || acConsumption <= 0 || unitPrice <= 0) {
+    return 0;
+  }
   return acConsumption * unitPrice;
 }
 
@@ -261,8 +289,15 @@ export function calculateCommonArea(
     };
   }
 
-  const remainingConsumption = totalConcessionariaConsumption - tenantsConsumption - acConsumption;
-  const remainingCost = totalConcessionariaBill - tenantsCost - acCost;
+  const safeTotalCons = Number.isFinite(totalConcessionariaConsumption) ? totalConcessionariaConsumption : 0;
+  const safeTotalBill = Number.isFinite(totalConcessionariaBill) ? totalConcessionariaBill : 0;
+  const safeTenantsCons = Number.isFinite(tenantsConsumption) ? tenantsConsumption : 0;
+  const safeTenantsCost = Number.isFinite(tenantsCost) ? tenantsCost : 0;
+  const safeAcCons = Number.isFinite(acConsumption) ? acConsumption : 0;
+  const safeAcCost = Number.isFinite(acCost) ? acCost : 0;
+
+  const remainingConsumption = safeTotalCons - safeTenantsCons - safeAcCons;
+  const remainingCost = safeTotalBill - safeTenantsCost - safeAcCost;
 
   const safeConsumption = Math.max(0, Number(remainingConsumption.toFixed(4)));
   const safeCost = Math.max(0, Number(remainingCost.toFixed(2)));
@@ -275,11 +310,11 @@ export function calculateCommonArea(
     : 0;
   const isOverMetered = overMeteringConsumption > 0 || overMeteringCost > 0;
 
-  const consumptionPct = totalConcessionariaConsumption > 0 
-    ? Number(((safeConsumption / totalConcessionariaConsumption) * 100).toFixed(2)) 
+  const consumptionPct = safeTotalCons > 0 
+    ? Number(((safeConsumption / safeTotalCons) * 100).toFixed(2)) 
     : 0;
-  const costPct = totalConcessionariaBill > 0 
-    ? Number(((safeCost / totalConcessionariaBill) * 100).toFixed(2)) 
+  const costPct = safeTotalBill > 0 
+    ? Number(((safeCost / safeTotalBill) * 100).toFixed(2)) 
     : 0;
 
   return {
@@ -294,7 +329,7 @@ export function calculateCommonArea(
 }
 
 export function calculateVariationPct(current: number, baseline: number): number | null {
-  if (baseline <= 0 || isNaN(baseline)) return null;
+  if (!Number.isFinite(current) || !Number.isFinite(baseline) || baseline <= 0) return null;
   return ((current - baseline) / baseline) * 100;
 }
 
@@ -334,8 +369,10 @@ export class ApportionmentEngineService {
     isGasAuto: boolean
   ): RateioSummaryResult {
     const unitPrice = calculateUnitPrice(totalBill, totalConsumption);
-    const tenantsCost = tenantsConsumption * unitPrice;
-    const acCost = calculateAirConditioningCost(acConsumption, unitPrice);
+    const tenantsCost = roundCurrency(
+      Number.isFinite(tenantsConsumption) && tenantsConsumption > 0 ? tenantsConsumption * unitPrice : 0
+    );
+    const acCost = roundCurrency(calculateAirConditioningCost(acConsumption, unitPrice));
     const isGasProportional = utilityType === 'gas' && isGasAuto;
 
     const commonArea = calculateCommonArea(

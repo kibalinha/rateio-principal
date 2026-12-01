@@ -91,11 +91,12 @@ describe('store-identity pure functions', () => {
     expect(a).not.toBe(b);
   });
 
-  it('isSameStoreIdentity matches by contract or normalized name', () => {
+  it('isSameStoreIdentity matches by contract or normalized name and rejects blank identity', () => {
     const existing = makeStore({ contrato: '0010423', name: 'Zara Moda Ltda' });
     expect(isSameStoreIdentity(existing, '10423', 'outra coisa')).toBe(true);
     expect(isSameStoreIdentity(existing, '99999', 'zara moda')).toBe(true);
     expect(isSameStoreIdentity(existing, '99999', 'burger king')).toBe(false);
+    expect(isSameStoreIdentity(existing, '', '')).toBe(false);
   });
 
   it('shouldInheritHiddenFromTechPure checks registry and existing utility stores', () => {
