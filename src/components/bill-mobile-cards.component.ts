@@ -49,8 +49,9 @@ import {
                                 }
                                 <button type="button" 
                                   (click)="toggleExcludeFromBill.emit(item.storeId)" 
+                                  [disabled]="!canConfigure"
                                   [title]="item.excludedFromBill ? 'Esta loja está FORA DO SAP (seu consumo e custo vão para a Área Comum). Clique para incluir no SAP.' : 'Esta loja entra no Valor SAP. Clique para transferir seu valor para a Área Comum (Fora do SAP).'"
-                                  class="text-[10px] font-bold px-2 py-0.5 rounded-md cursor-pointer flex items-center gap-1 transition-all border shadow-2xs"
+                                  class="text-[10px] font-bold px-2 py-0.5 rounded-md cursor-pointer flex items-center gap-1 transition-all border shadow-2xs disabled:opacity-60 disabled:cursor-default"
                                   [class]="item.excludedFromBill 
                                     ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700' 
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700'">
@@ -299,7 +300,7 @@ import {
 
                               <!-- Ações Imediatas de Auditoria no Card -->
                               <div class="flex items-center gap-2 mt-2 pt-1.5 border-t border-black/10 dark:border-white/10 flex-wrap">
-                                @if (!item.anomalyConfirmed) {
+                                @if (!item.anomalyConfirmed && canEdit) {
                                   <button type="button" 
                                           (click)="confirmAnomaly.emit(item.storeId)"
                                           class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] flex items-center gap-1 cursor-pointer shadow-xs">
@@ -312,7 +313,7 @@ import {
                                       <span>🔄 Virada de Relógio</span>
                                     </button>
                                   }
-                                } @else {
+                                } @else if (item.anomalyConfirmed) {
                                   <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                                     <span>✓ Auditado e confirmado pelo técnico</span>
                                   </span>
@@ -357,9 +358,11 @@ import {
                              @if (item.note) {
                                <div class="inline-flex items-center gap-1 bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 px-2 py-0.5 rounded-full text-xs border border-amber-200 dark:border-amber-800 font-medium">
                                  <span>📝 {{ item.note }}</span>
-                                 <button (click)="clearNote.emit(item.storeId)" class="hover:text-red-600 font-bold ml-1 cursor-pointer" title="Remover observação">✕</button>
+                                 @if (canEdit) {
+                                   <button type="button" (click)="clearNote.emit(item.storeId)" class="hover:text-red-600 font-bold ml-1 cursor-pointer" title="Remover observação">✕</button>
+                                 }
                                </div>
-                             } @else {
+                             } @else if (canEdit) {
                                <span class="text-[10px] text-slate-400">Etiqueta:</span>
                                <button type="button" (click)="applyQuickTag.emit({ storeId: item.storeId, tag: 'Porta Fechada' })" class="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-[10px] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer">
                                  🔒 Fechada
@@ -370,16 +373,20 @@ import {
                                <button type="button" (click)="applyQuickTag.emit({ storeId: item.storeId, tag: 'Relógio Trocado' })" class="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-[10px] text-slate-600 dark:text-slate-300 transition-colors cursor-pointer">
                                  🔄 Novo
                                </button>
+                             } @else {
+                               <span class="text-[10px] text-slate-400 italic">Sem observação</span>
                              }
                            </div>
 
-                           <button type="button" (click)="openNoteEditor.emit({ storeId: item.storeId, currentNote: item.note })" class="text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 text-xs font-semibold underline cursor-pointer">
-                             {{ item.note ? 'Editar nota' : '+ Observação' }}
-                           </button>
+                           @if (canEdit) {
+                             <button type="button" (click)="openNoteEditor.emit({ storeId: item.storeId, currentNote: item.note })" class="text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 text-xs font-semibold underline cursor-pointer">
+                               {{ item.note ? 'Editar nota' : '+ Observação' }}
+                             </button>
+                           }
                         </div>
 
                         <!-- Foto de Evidência do Medidor (Offline no IndexedDB) -->
-                        <div class="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <div class="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                           <div class="flex items-center gap-2">
                             @if (meterPhotos[item.storeId]) {
                               <div class="relative cursor-pointer group shrink-0" (click)="openPhotoViewer.emit({ storeId: item.storeId })" title="Visualizar comprovante fotográfico">
@@ -393,7 +400,7 @@ import {
                               <div class="flex flex-col">
                                 <button type="button" 
                                         (click)="openPhotoViewer.emit({ storeId: item.storeId })"
-                                        class="text-xs font-bold text-teal-800 hover:text-teal-950 flex items-center gap-1 cursor-pointer text-left">
+                                        class="text-xs font-bold text-teal-800 dark:text-teal-300 hover:text-teal-950 flex items-center gap-1 cursor-pointer text-left">
                                   <span>📷 Ver Foto Medidor</span>
                                 </button>
                                 <span class="text-[9px] font-mono flex items-center gap-1">
@@ -404,20 +411,22 @@ import {
                                     <span class="text-amber-500" title="Salva localmente, pendente envio para nuvem">💾 Local</span>
                                   }
                                 </span>
-                                <button type="button" 
-                                        (click)="runOcr.emit(item.storeId)"
-                                        [disabled]="isReadingOcr === item.storeId"
-                                        class="mt-1 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-white bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer w-fit shadow-xs">
-                                  @if (isReadingOcr === item.storeId) {
-                                    <span class="animate-spin text-[10px]">⏳</span>
-                                    <span>Lendo...</span>
-                                  } @else {
-                                    <span>⚡ Ler com IA</span>
-                                  }
-                                </button>
+                                @if (canEdit) {
+                                  <button type="button" 
+                                          (click)="runOcr.emit(item.storeId)"
+                                          [disabled]="isReadingOcr === item.storeId"
+                                          class="mt-1 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-white bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 cursor-pointer w-fit shadow-xs">
+                                    @if (isReadingOcr === item.storeId) {
+                                      <span class="animate-spin text-[10px]">⏳</span>
+                                      <span>Lendo...</span>
+                                    } @else {
+                                      <span>⚡ Ler com IA</span>
+                                    }
+                                  </button>
+                                }
                               </div>
-                            } @else {
-                              <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold transition-all shadow-xs active:scale-95">
+                            } @else if (canEdit) {
+                              <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800 text-xs font-bold transition-all shadow-xs active:scale-95">
                                 @if (isCapturingPhoto === item.storeId) {
                                   <span class="animate-spin text-xs">⏳</span>
                                   <span>Compactando...</span>
@@ -432,10 +441,12 @@ import {
                                        class="hidden"
                                        [disabled]="isCapturingPhoto === item.storeId">
                               </label>
+                            } @else {
+                              <span class="text-[11px] text-slate-400 italic">Sem foto registrada</span>
                             }
                           </div>
 
-                          @if (meterPhotos[item.storeId]) {
+                          @if (meterPhotos[item.storeId] && canEdit) {
                             <div class="flex items-center gap-2.5 shrink-0">
                               <label class="cursor-pointer text-[10px] font-semibold text-teal-700 dark:text-teal-400 hover:underline">
                                 <span>Substituir</span>
@@ -476,12 +487,14 @@ import {
                       } @else if (!hasMonthlyListForSelectedMonth) {
                         <p class="font-bold text-slate-700 dark:text-slate-200 text-sm">Mês {{ selectedMonth }} em branco</p>
                         <p class="text-xs text-slate-400 mt-1">Nenhuma lista mensal importada para este mês.</p>
-                        <a href="#stores" class="inline-block mt-3 px-3.5 py-1.5 bg-teal-600 text-white rounded text-xs font-bold">
-                          Ir para Lojas e Subir Lista
-                        </a>
+                        @if (canConfigureBill) {
+                          <a href="#stores" class="inline-block mt-3 px-3.5 py-1.5 bg-teal-600 text-white rounded text-xs font-bold">
+                            Ir para Lojas e Subir Lista
+                          </a>
+                        }
                       } @else {
                         <p class="font-bold text-slate-700 dark:text-slate-300 text-sm">Nenhuma loja encontrada</p>
-                        <button (click)="resetFilters.emit()" class="mt-3 px-3.5 py-1.5 bg-teal-600 text-white rounded text-xs font-bold cursor-pointer">
+                        <button type="button" (click)="resetFilters.emit()" class="mt-3 px-3.5 py-1.5 bg-teal-600 text-white rounded text-xs font-bold cursor-pointer">
                           Ver Todas as Lojas
                         </button>
                       }
@@ -499,6 +512,8 @@ export class BillMobileCardsComponent {
   @Input({ required: true }) searchQuery = '';
   @Input({ required: true }) hasMonthlyListForSelectedMonth = true;
   @Input({ required: true }) canEdit = false;
+  @Input() canConfigure = false;
+  @Input() canConfigureBill = false;
   @Input({ required: true }) isReadingOcr: string | null = null;
   @Input({ required: true }) isCapturingPhoto: string | null = null;
   @Input({ required: true }) ocrCurrentModelLabel = '';

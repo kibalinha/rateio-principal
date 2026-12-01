@@ -31,7 +31,7 @@ import { AnomalyModalData } from '../models';
                 </p>
               </div>
             </div>
-            <button (click)="onClose()" 
+            <button type="button" (click)="onClose()" aria-label="Fechar"
                     class="text-slate-400 hover:text-slate-600 dark:hover:text-white text-lg font-bold p-1 cursor-pointer">✕</button>
           </div>
 
@@ -51,8 +51,8 @@ import { AnomalyModalData } from '../models';
               </div>
               <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
                 <span class="text-[10px] text-slate-500 uppercase font-bold block font-sans">Leitura Atual</span>
-                <strong class="text-xs sm:text-sm text-slate-900 dark:text-white"
-                        [class.text-rose-600]="data.severity === 'critical'">
+                <strong class="text-xs sm:text-sm"
+                        [class]="data.severity === 'critical' ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'">
                   {{ data.currentReading | number:'1.0-2' }}
                 </strong>
               </div>

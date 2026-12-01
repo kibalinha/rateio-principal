@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule, DatePipe, UpperCasePipe } from '@angular/common';
 import { MeterPhotoRecord } from '../models';
 
@@ -30,7 +30,7 @@ import { MeterPhotoRecord } from '../models';
                 </p>
               </div>
             </div>
-            <button (click)="onClose()" 
+            <button type="button" (click)="onClose()" 
               aria-label="Fechar modal de evidência fotográfica" 
               class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors font-bold cursor-pointer" 
               title="Fechar">
@@ -245,7 +245,7 @@ import { MeterPhotoRecord } from '../models';
     }
   `
 })
-export class MeterPhotoModalComponent {
+export class MeterPhotoModalComponent implements OnChanges {
   @Input() photo: MeterPhotoRecord | null = null;
   @Input() isOpen = false;
   @Input() isOnline = true;
@@ -268,6 +268,12 @@ export class MeterPhotoModalComponent {
   @Output() dismissFeedback = new EventEmitter<string>();
 
   isConfirmingDelete = false;
+
+  ngOnChanges(changes: SimpleChanges) {
+    if (changes['isOpen'] || changes['photo']) {
+      this.isConfirmingDelete = false;
+    }
+  }
 
   onClose() {
     this.isConfirmingDelete = false;

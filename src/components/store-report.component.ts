@@ -88,19 +88,19 @@ export type { MonthlyChartItem, StoreAlertInfo };
               <span>🔌</span> Utilidade / Consumo
             </label>
             <div class="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl w-full">
-              <button (click)="setUtility('luz')" 
+              <button type="button" (click)="setUtility('luz')" 
                 [class]="selectedUtility() === 'luz' ? 'bg-white dark:bg-slate-700 text-amber-600 dark:text-amber-400 shadow-sm font-bold' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-semibold'"
-                class="flex-1 py-2 rounded-lg text-xs transition-all flex items-center justify-center gap-1">
+                class="flex-1 py-2 rounded-lg text-xs transition-all flex items-center justify-center gap-1 cursor-pointer">
                 ⚡ Luz
               </button>
-              <button (click)="setUtility('agua')" 
+              <button type="button" (click)="setUtility('agua')" 
                 [class]="selectedUtility() === 'agua' ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm font-bold' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-semibold'"
-                class="flex-1 py-2 rounded-lg text-xs transition-all flex items-center justify-center gap-1">
+                class="flex-1 py-2 rounded-lg text-xs transition-all flex items-center justify-center gap-1 cursor-pointer">
                 💧 Água
               </button>
-              <button (click)="setUtility('gas')" 
+              <button type="button" (click)="setUtility('gas')" 
                 [class]="selectedUtility() === 'gas' ? 'bg-white dark:bg-slate-700 text-red-600 dark:text-red-400 shadow-sm font-bold' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-semibold'"
-                class="flex-1 py-2 rounded-lg text-xs transition-all flex items-center justify-center gap-1">
+                class="flex-1 py-2 rounded-lg text-xs transition-all flex items-center justify-center gap-1 cursor-pointer">
                 🔥 Gás
               </button>
             </div>
@@ -342,6 +342,7 @@ export class StoreReportComponent {
   startPeriod = signal<string>('');
   endPeriod = signal<string>('');
   private userCustomizedPeriod = false;
+  private photoLoadSeq = 0;
 
   // Export loading states
   isExportingPdf = signal<boolean>(false);
@@ -493,9 +494,11 @@ export class StoreReportComponent {
             const initialIdx = Math.max(0, periods.length - 12);
             this.startPeriod.set(periods[initialIdx]);
             this.endPeriod.set(last);
-          } else if (curStart > last || curEnd < first) {
-            this.startPeriod.set(first);
-            this.endPeriod.set(last);
+          } else if (curStart > last || curEnd < first || !periods.includes(curStart) || !periods.includes(curEnd)) {
+            const safeStart = periods.includes(curStart) ? curStart : (periods.find(p => p >= curStart) || first);
+            const safeEnd = periods.includes(curEnd) ? curEnd : ([...periods].reverse().find(p => p <= curEnd) || last);
+            this.startPeriod.set(safeStart <= safeEnd ? safeStart : first);
+            this.endPeriod.set(safeStart <= safeEnd ? safeEnd : last);
           }
         });
       }
@@ -515,10 +518,15 @@ export class StoreReportComponent {
 
   // --- PHOTO EVIDENCE HELPERS (IndexedDB) ---
   async loadStorePhotos(type: string, storeId: string) {
+    const seq = ++this.photoLoadSeq;
     try {
       const photos = await this.indexedDb.getMeterPhotosForStore(type, storeId);
+      if (seq !== this.photoLoadSeq || this.selectedStoreId() !== storeId || this.selectedUtility() !== type) {
+        return;
+      }
       this.reportPhotos.set(photos);
     } catch (err) {
+      if (seq !== this.photoLoadSeq) return;
       console.warn('Erro ao carregar fotos do IndexedDB no relatório:', err);
       this.reportPhotos.set({});
     }
@@ -536,9 +544,11 @@ export class StoreReportComponent {
 
   downloadActivePhoto() {
     const photo = this.activeReportPhoto();
-    if (!photo || typeof document === 'undefined') return;
+    if (!photo || !photo.photoDataUrl || typeof document === 'undefined') return;
+    const url = photo.photoDataUrl;
+    if (!/^(data:image\/|https?:\/\/|blob:)/i.test(url)) return;
     const a = document.createElement('a');
-    a.href = photo.photoDataUrl;
+    a.href = url;
     a.download = `Comprovante_Medidor_${photo.type.toUpperCase()}_${photo.month}_${photo.luc}.jpg`;
     a.click();
   }

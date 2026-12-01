@@ -11,8 +11,8 @@ import { IndexedDbService } from '../services/indexed-db.service';
   imports: [CommonModule, CurrencyPipe, DecimalPipe, DatePipe],
   template: `
     @if (isOpen && voucher) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
-        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-xl w-full my-auto shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto animate-fade-in" role="dialog" aria-modal="true" (click)="onClose()">
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-xl w-full my-auto shadow-2xl overflow-hidden flex flex-col max-h-[92vh]" (click)="$event.stopPropagation()">
           
           <!-- Modal Top Actions Bar -->
           <div class="p-3.5 sm:p-4 bg-slate-900 text-white flex justify-between items-center shrink-0 border-b border-slate-800">
@@ -219,13 +219,24 @@ export class StoreVoucherModalComponent {
 
   downloadPdf() {
     if (!this.voucher) return;
-    this.exportService.exportStoreVoucherPdf(this.voucher);
-    this.indexedDb.showToast(`📄 PDF de ${this.voucher.storeName} (${this.voucher.luc}) baixado com sucesso!`);
+    try {
+      this.exportService.exportStoreVoucherPdf(this.voucher);
+      this.indexedDb.showToast(`📄 PDF de ${this.voucher.storeName} (${this.voucher.luc}) baixado com sucesso!`);
+    } catch (err) {
+      console.error('Erro ao gerar PDF do comprovante:', err);
+      this.indexedDb.showToast('⚠️ Erro ao gerar PDF do comprovante.');
+    }
   }
 
   buildWhatsAppMessage(): string {
     const v = this.voucher;
     if (!v) return '';
+
+    const prevReading = Number(v.prevReading) || 0;
+    const currentReading = Number(v.currentReading) || 0;
+    const consumption = Number(v.consumption) || 0;
+    const unitPrice = Number(v.unitPrice) || 0;
+    const totalCost = Number(v.totalCost) || 0;
 
     return [
       '🏬 *COMPROVANTE DE RATEIO - SHOPPING*',
@@ -233,14 +244,14 @@ export class StoreVoucherModalComponent {
       `📅 *Mês de Referência:* ${v.monthLabel || v.month}`,
       `⚡ *Insumo:* ${v.utilityLabel}`,
       '',
-      `🔢 *Leitura Anterior:* ${v.prevReading.toLocaleString('pt-BR')} ${v.unit}`,
-      `🔢 *Leitura Atual:* ${v.currentReading.toLocaleString('pt-BR')} ${v.unit}`,
-      `📊 *Consumo Faturado:* ${v.consumption.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${v.unit}`,
+      `🔢 *Leitura Anterior:* ${prevReading.toLocaleString('pt-BR')} ${v.unit}`,
+      `🔢 *Leitura Atual:* ${currentReading.toLocaleString('pt-BR')} ${v.unit}`,
+      `📊 *Consumo Faturado:* ${consumption.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${v.unit}`,
       (v.utilityType === 'gas' && v.gasFactor && Math.abs(v.gasFactor - 1) > 0.0001) ? (`⚖️ _Consumo rateado conforme fatura da concessionária (Fator: ${v.gasFactor.toFixed(4)}x)_`) : '',
-      `💵 *Tarifa de Rateio:* R$ ${v.unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} / ${v.unit}`,
+      `💵 *Tarifa de Rateio:* R$ ${unitPrice.toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} / ${v.unit}`,
       v.excludedFromBill
-        ? `⚠️ *Fora do SAP:* Cobrança direta R$ 0,00 (Custo apurado de R$ ${(v.originalCost || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} transferido para a Área Comum do condomínio).`
-        : `💰 *VALOR A PAGAR:* R$ ${v.totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        ? `⚠️ *Fora do SAP:* Cobrança direta R$ 0,00 (Custo apurado de R$ ${(Number(v.originalCost) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} transferido para a Área Comum do condomínio).`
+        : `💰 *VALOR A PAGAR:* R$ ${totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       v.note ? `📝 *Observação de Campo:* ${v.note}` : '',
       '',
       v.photoDataUrl ? '📸 _Foto do relógio auditada e arquivada pela administração._' : '',
@@ -250,15 +261,18 @@ export class StoreVoucherModalComponent {
 
   shareWhatsApp() {
     const msg = this.buildWhatsAppMessage();
-    if (!msg) return;
+    if (!msg || typeof window === 'undefined') return;
     const url = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(msg);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   async copyVoucherText() {
     const msg = this.buildWhatsAppMessage();
     if (!msg) return;
     try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(msg);
       this.indexedDb.showToast('📋 Comprovante copiado! Pronto para colar no WhatsApp.');
     } catch {

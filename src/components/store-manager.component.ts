@@ -31,27 +31,27 @@ import {
     <div class="space-y-6">
       
       <!-- Utility Tabs & Action Bar -->
-      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row justify-between items-center gap-4 transition-colors">
-        <div class="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg w-full md:w-auto">
-          <button (click)="setTab('luz')" 
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row justify-between items-center gap-4 transition-colors">
+        <div class="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg w-full lg:w-auto overflow-x-auto max-w-full">
+          <button type="button" (click)="setTab('luz')" 
             [class]="activeTab() === 'luz' ? 'bg-white dark:bg-slate-700 text-warning shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'"
-            class="flex-1 md:flex-none px-6 py-2 rounded-md text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap">
+            class="flex-1 lg:flex-none px-3 sm:px-5 py-2 rounded-md text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
             <span>⚡</span> Lojas de Luz
           </button>
-          <button (click)="setTab('agua')" 
+          <button type="button" (click)="setTab('agua')" 
             [class]="activeTab() === 'agua' ? 'bg-white dark:bg-slate-700 text-accent shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'"
-            class="flex-1 md:flex-none px-6 py-2 rounded-md text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap">
+            class="flex-1 lg:flex-none px-3 sm:px-5 py-2 rounded-md text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
             <span>💧</span> Lojas de Água
           </button>
-          <button (click)="setTab('gas')" 
+          <button type="button" (click)="setTab('gas')" 
             [class]="activeTab() === 'gas' ? 'bg-white dark:bg-slate-700 text-danger shadow-sm' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'"
-            class="flex-1 md:flex-none px-6 py-2 rounded-md text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap">
+            class="flex-1 lg:flex-none px-3 sm:px-5 py-2 rounded-md text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
             <span>🔥</span> Lojas de Gás
           </button>
         </div>
 
         @if (authService.canManageStores()) {
-          <div class="flex gap-2 w-full md:w-auto">
+          <div class="flex flex-wrap gap-2 w-full lg:w-auto">
             <!-- Botão Importar Planilha Mensal -->
             <button (click)="toggleImport()" 
               [class]="showImport() ? 'bg-teal-700 text-white shadow-sm' : 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 border border-teal-300 dark:border-teal-700 hover:bg-teal-50 dark:hover:bg-slate-700'"
@@ -84,8 +84,8 @@ import {
       <div class="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 p-6 transition-colors">
         
         <!-- Header & Quick Filters -->
-        <div class="mb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-           <div>
+        <div class="mb-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+           <div class="min-w-0">
              <h2 class="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2 flex-wrap">
                 <span class="w-2.5 h-6 rounded" [class]="getTabColor()"></span>
                 <span>Lojas de {{ getTabName() }}</span>
@@ -116,34 +116,34 @@ import {
              </p>
            </div>
 
-           <div class="flex flex-col sm:flex-row items-center gap-3">
+           <div class="flex flex-col sm:flex-row sm:items-center flex-wrap gap-3">
              <!-- Status Filter Pills -->
-             <div class="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg text-xs font-semibold w-full sm:w-auto">
-               <button (click)="statusFilter.set('active')"
+             <div class="flex flex-wrap bg-slate-100 dark:bg-slate-800 p-1 rounded-lg text-xs font-semibold w-full sm:w-auto gap-1">
+               <button type="button" (click)="statusFilter.set('active')"
                  [class]="statusFilter() === 'active' ? 'bg-white dark:bg-slate-700 text-emerald-800 dark:text-emerald-300 shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
-                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all">
+                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all whitespace-nowrap cursor-pointer">
                  Ativas ({{ activeCount() }})
                </button>
-               <button (click)="statusFilter.set('inactive')"
+               <button type="button" (click)="statusFilter.set('inactive')"
                  [class]="statusFilter() === 'inactive' ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-200 shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
-                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all">
+                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all whitespace-nowrap cursor-pointer">
                  Inativas ({{ inactiveCount() }})
                </button>
-               <button (click)="statusFilter.set('all')"
+               <button type="button" (click)="statusFilter.set('all')"
                  [class]="statusFilter() === 'all' ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-200 shadow-xs' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
-                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all">
+                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all whitespace-nowrap cursor-pointer">
                  Todas ({{ totalUtilityCount() }})
                </button>
-               <button (click)="statusFilter.set('hidden_tech')"
+               <button type="button" (click)="statusFilter.set('hidden_tech')"
                  [class]="statusFilter() === 'hidden_tech' ? 'bg-purple-600 text-white shadow-xs' : 'text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/50'"
-                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all"
+                 class="flex-1 sm:flex-none px-3 py-1.5 rounded-md transition-all whitespace-nowrap cursor-pointer"
                  title="Lojas ocultas para o Técnico em Campo (permanecem ativas para ADM / SAP)">
                  🙈 Só ADM ({{ hiddenFromTechCount() }})
                </button>
              </div>
 
              <!-- Busca Rápida -->
-             <div class="w-full sm:w-64 relative">
+             <div class="w-full sm:w-56 xl:w-64 relative shrink-0">
                <input 
                  type="text" 
                  [ngModel]="searchTerm()" 
@@ -371,45 +371,45 @@ import {
 
         <!-- ÁREA DE IMPORTAÇÃO MENSAL INTELIGENTE -->
         @if (showImport()) {
-          <div class="mb-8 p-5 bg-teal-50/70 rounded-xl border border-teal-200 animate-fade-in shadow-xs">
+          <div class="mb-8 p-5 bg-teal-50/70 dark:bg-teal-950/30 rounded-xl border border-teal-200 dark:border-teal-800 animate-fade-in shadow-xs">
             <div class="flex justify-between items-start mb-3">
               <div>
-                <h3 class="font-bold text-teal-900 text-base flex items-center gap-2 flex-wrap">
-                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-teal-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <h3 class="font-bold text-teal-900 dark:text-teal-200 text-base flex items-center gap-2 flex-wrap">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-teal-600 dark:text-teal-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                   </svg>
                   <span>Importação Mensal com Detecção Automática de Mudança de Lojas</span>
-                  <span class="px-2 py-0.5 rounded-full text-xs font-extrabold bg-white border border-teal-300 text-teal-800">
+                  <span class="px-2 py-0.5 rounded-full text-xs font-extrabold bg-white dark:bg-slate-900 border border-teal-300 dark:border-teal-700 text-teal-800 dark:text-teal-300">
                     @if (activeTab() === 'luz') { ⚡ Luz } @else if (activeTab() === 'agua') { 💧 Água } @else { 🔥 Gás }
                   </span>
                 </h3>
-                <p class="text-xs text-teal-700 mt-1">
+                <p class="text-xs text-teal-700 dark:text-teal-300/90 mt-1">
                   Cole a lista mensal completa das lojas cadastradas (<strong>LUC</strong>, <strong>CONTRATO</strong> e <strong>NOME</strong>).
                   O sistema compara automaticamente com o shopping: se um mesmo LUC estiver com contrato ou lojista diferente, <strong>a loja antiga será inativada e a nova assumirá a partir deste mês</strong>, preservando todo o histórico anterior!
                 </p>
               </div>
-              <button (click)="showImport.set(false)" class="text-teal-400 hover:text-teal-600 font-bold text-lg p-1">✕</button>
+              <button type="button" (click)="showImport.set(false)" aria-label="Fechar importação" class="text-teal-400 hover:text-teal-600 dark:hover:text-teal-200 font-bold text-lg p-1 cursor-pointer">✕</button>
             </div>
 
             <!-- Controles do Mês de Referência e Regra de Ausentes -->
-            <div class="bg-white p-3.5 rounded-lg border border-teal-200 mb-4 flex flex-col gap-2 text-xs">
+            <div class="bg-white dark:bg-slate-900 p-3.5 rounded-lg border border-teal-200 dark:border-teal-800 mb-4 flex flex-col gap-2 text-xs">
               <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
                 <div class="flex items-center gap-2">
-                  <label class="font-bold text-teal-900 whitespace-nowrap">📅 Mês de Vigência desta Lista:</label>
+                  <label class="font-bold text-teal-900 dark:text-teal-200 whitespace-nowrap">📅 Mês de Vigência desta Lista:</label>
                   <input 
                     type="month" 
                     [ngModel]="importReferenceMonth()" 
                     (ngModelChange)="importReferenceMonth.set($event)"
-                    class="px-2.5 py-1.5 border border-teal-300 rounded font-bold text-teal-900 bg-teal-50/50 outline-none">
+                    class="px-2.5 py-1.5 border border-teal-300 dark:border-teal-700 rounded font-bold text-teal-900 dark:text-teal-100 bg-teal-50/50 dark:bg-slate-800 outline-none">
                 </div>
 
-                <label class="flex items-center gap-2 cursor-pointer font-medium text-teal-800">
+                <label class="flex items-center gap-2 cursor-pointer font-medium text-teal-800 dark:text-teal-200">
                   <input type="checkbox" [ngModel]="inactivateMissing()" (ngModelChange)="inactivateMissing.set($event)" class="rounded text-teal-600">
                   <span>Inativar lojas ativas de {{ getTabName() }} que <strong>não constam</strong> nesta lista mensal</span>
                 </label>
               </div>
               @if (inactivateMissing() && hasFutureMonthsAfterImport()) {
-                <div class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                <div class="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded px-2.5 py-1.5">
                   ℹ️ Já existem listas cadastradas em meses posteriores a <strong>{{ importReferenceMonth() }}</strong>. Lojas presentes em meses futuros serão protegidas contra inativação global automática.
                 </div>
               }
@@ -423,7 +423,7 @@ import {
                   (dragover)="$event.preventDefault(); isDraggingStoreFile.set(true)"
                   (dragleave)="isDraggingStoreFile.set(false)"
                   (drop)="onStoreFileDrop($event)"
-                  [class]="isDraggingStoreFile() ? 'border-teal-600 bg-teal-100/70' : 'border-teal-300 bg-white/90 hover:border-teal-500'"
+                  [class]="isDraggingStoreFile() ? 'border-teal-600 bg-teal-100/70 dark:bg-teal-950/60' : 'border-teal-300 dark:border-teal-800 bg-white/90 dark:bg-slate-900/90 hover:border-teal-500'"
                   class="relative border-2 border-dashed rounded-xl px-3.5 py-2.5 transition-colors cursor-pointer flex items-center justify-between gap-2">
                   <input
                     type="file"
@@ -433,10 +433,10 @@ import {
                   <div class="flex items-center gap-2.5 pointer-events-none min-w-0">
                     <span class="text-xl shrink-0">📊</span>
                     <div class="text-xs min-w-0">
-                      <div class="font-bold text-teal-900 truncate">
+                      <div class="font-bold text-teal-900 dark:text-teal-200 truncate">
                         {{ importFileName() ? ('Arquivo: ' + importFileName()) : 'Subir planilha Excel (.xlsx, .xls, .csv) — mesmo desorganizada' }}
                       </div>
-                      <div class="text-[11px] text-teal-700">
+                      <div class="text-[11px] text-teal-700 dark:text-teal-400">
                         Arraste ou clique aqui · detecta automaticamente cabeçalho, abas e colunas LUC/Contrato/Nome
                       </div>
                     </div>
@@ -448,12 +448,12 @@ import {
 
                 <!-- Seletor de Aba (quando o Excel possui múltiplas abas) -->
                 @if (importWorkbookSheets().length > 1) {
-                  <div class="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-teal-200 text-xs">
-                    <span class="font-bold text-teal-900 whitespace-nowrap">📑 Aba do Excel:</span>
+                  <div class="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-teal-200 dark:border-teal-800 text-xs">
+                    <span class="font-bold text-teal-900 dark:text-teal-200 whitespace-nowrap">📑 Aba do Excel:</span>
                     <select
                       [ngModel]="selectedImportSheetIndex()"
                       (ngModelChange)="onSelectImportSheet($event)"
-                      class="flex-1 bg-teal-50/50 border border-teal-200 rounded px-2 py-1 text-xs font-bold text-teal-900">
+                      class="flex-1 bg-teal-50/50 dark:bg-slate-800 border border-teal-200 dark:border-teal-700 rounded px-2 py-1 text-xs font-bold text-teal-900 dark:text-slate-100">
                       @for (sheet of importWorkbookSheets(); track sheet.name; let i = $index) {
                         <option [ngValue]="i">{{ sheet.name }}</option>
                       }
@@ -462,20 +462,20 @@ import {
                 }
 
                 @if (importSmartInfo()) {
-                  <div class="text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium flex items-center gap-1.5">
+                  <div class="text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 font-medium flex items-center gap-1.5">
                     <span>✨</span>
                     <span>{{ importSmartInfo() }}</span>
                   </div>
                 }
 
                 @if (importDetectedUtility() && importDetectedUtility() !== activeTab()) {
-                  <div class="text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-semibold">
+                  <div class="text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-semibold">
                     ⚠️ Atenção: esta planilha parece ser de <strong>{{ importDetectedUtility() === 'luz' ? 'Energia/Luz' : (importDetectedUtility() === 'agua' ? 'Água' : 'Gás') }}</strong>, mas você está na aba <strong>{{ getTabName() }}</strong>. Confirme se está na aba correta!
                   </div>
                 }
 
                 @if (importIsMultiMonthMatrix() && importMatrixActiveRows().length > 0 && importMatrixActiveRows().length < importMatrixAllRows().length) {
-                  <label class="text-[11px] px-2.5 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 font-semibold flex items-start gap-2 cursor-pointer">
+                  <label class="text-[11px] px-2.5 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200 font-semibold flex items-start gap-2 cursor-pointer">
                     <input
                       type="checkbox"
                       [ngModel]="filterMatrixActiveOnly()"
@@ -484,7 +484,7 @@ import {
                     <span>
                       Importar apenas lojas com medição/consumo nesta planilha
                       (<strong>{{ importMatrixActiveRows().length }}</strong> de {{ importMatrixAllRows().length }})
-                      <span class="block text-[10px] font-normal text-indigo-700 mt-0.5">
+                      <span class="block text-[10px] font-normal text-indigo-700 dark:text-indigo-300 mt-0.5">
                         Ideal para planilhas como Gás que listam todo o shopping mas só possuem medidor nas operações ativas.
                       </span>
                     </span>
@@ -492,34 +492,34 @@ import {
                 }
 
                 <div class="flex justify-between items-center">
-                  <span class="text-xs font-bold text-teal-800 uppercase tracking-wide">Ou cole os dados da planilha (Ctrl+V)</span>
-                  <span class="text-[11px] text-teal-600">Aceita planilha inteira ou LUC / CONTRATO / NOME</span>
+                  <span class="text-xs font-bold text-teal-800 dark:text-teal-300 uppercase tracking-wide">Ou cole os dados da planilha (Ctrl+V)</span>
+                  <span class="text-[11px] text-teal-600 dark:text-teal-400">Aceita planilha inteira ou LUC / CONTRATO / NOME</span>
                 </div>
                 <textarea 
                   [ngModel]="importText()" 
                   (ngModelChange)="updateImportPreview($event)"
-                  class="w-full h-44 p-3 border border-teal-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 font-mono text-xs bg-white shadow-inner resize-none" 
+                  class="w-full h-44 p-3 border border-teal-300 dark:border-teal-800 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 font-mono text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 shadow-inner resize-none" 
                   placeholder="1020	444	Madero&#10;1021	550	Renner&#10;1022	612	McDonalds"></textarea>
                 
-                <div class="flex items-center justify-between text-xs text-teal-700">
+                <div class="flex items-center justify-between text-xs text-teal-700 dark:text-teal-300">
                   <span>
                     {{ parsedImportData().length }} lojas detectadas
                     @if (skippedImportLines().length > 0) {
-                      <span class="text-amber-700 font-semibold ml-1">({{ skippedImportLines().length }} linha(s) ignorada(s))</span>
+                      <span class="text-amber-700 dark:text-amber-300 font-semibold ml-1">({{ skippedImportLines().length }} linha(s) ignorada(s))</span>
                     }
                   </span>
                   @if (importText() || importFileName()) {
-                    <button (click)="clearImport()" class="text-teal-600 hover:text-teal-800 underline">Limpar importação</button>
+                    <button type="button" (click)="clearImport()" class="text-teal-600 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-200 underline cursor-pointer">Limpar importação</button>
                   }
                 </div>
               </div>
 
               <!-- Pré-visualização e Análise Inteligente -->
-              <div class="bg-white rounded-xl border border-teal-200 overflow-hidden flex flex-col h-80 shadow-xs">
-                <div class="bg-teal-100/90 px-4 py-2.5 text-xs font-bold text-teal-900 flex justify-between items-center border-b border-teal-200">
+              <div class="bg-white dark:bg-slate-900 rounded-xl border border-teal-200 dark:border-teal-800 overflow-hidden flex flex-col h-80 shadow-xs">
+                <div class="bg-teal-100/90 dark:bg-teal-950/70 px-4 py-2.5 text-xs font-bold text-teal-900 dark:text-teal-200 flex justify-between items-center border-b border-teal-200 dark:border-teal-800">
                   <span>Diagnóstico da Importação Mensal</span>
                   @if (parsedImportData().length > 0) {
-                    <button (click)="confirmMonthlyImport()" [disabled]="isImporting()" class="px-3.5 py-1.5 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50 disabled:cursor-wait transition-colors shadow-sm font-bold text-xs uppercase tracking-wide">
+                    <button type="button" (click)="confirmMonthlyImport()" [disabled]="isImporting()" class="px-3.5 py-1.5 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50 disabled:cursor-wait transition-colors shadow-sm font-bold text-xs uppercase tracking-wide cursor-pointer">
                       {{ isImporting() ? 'Salvando...' : 'Confirmar Atualização' }}
                     </button>
                   }
@@ -533,31 +533,31 @@ import {
                   } @else {
                     <!-- Summary Cards -->
                     <div class="grid grid-cols-3 gap-2 text-center">
-                      <div class="p-2 rounded bg-emerald-50 border border-emerald-200">
-                        <div class="text-[10px] uppercase font-bold text-emerald-700">Mantidas</div>
-                        <div class="text-lg font-extrabold text-emerald-800">{{ importAnalysis().maintained.length + importAnalysis().reactivated.length }}</div>
+                      <div class="p-2 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800">
+                        <div class="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300">Mantidas</div>
+                        <div class="text-lg font-extrabold text-emerald-800 dark:text-emerald-200">{{ importAnalysis().maintained.length + importAnalysis().reactivated.length }}</div>
                         @if (importAnalysis().reactivated.length > 0) {
-                          <div class="text-[10px] text-emerald-700">({{ importAnalysis().reactivated.length }} reativ.)</div>
+                          <div class="text-[10px] text-emerald-700 dark:text-emerald-300">({{ importAnalysis().reactivated.length }} reativ.)</div>
                         }
                       </div>
-                      <div class="p-2 rounded bg-amber-50 border border-amber-200">
-                        <div class="text-[10px] uppercase font-bold text-amber-700">Substituições</div>
-                        <div class="text-lg font-extrabold text-amber-800">{{ importAnalysis().replacements.length }}</div>
+                      <div class="p-2 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800">
+                        <div class="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-300">Substituições</div>
+                        <div class="text-lg font-extrabold text-amber-800 dark:text-amber-200">{{ importAnalysis().replacements.length }}</div>
                       </div>
-                      <div class="p-2 rounded bg-blue-50 border border-blue-200">
-                        <div class="text-[10px] uppercase font-bold text-blue-700">Novas Lojas</div>
-                        <div class="text-lg font-extrabold text-blue-800">{{ importAnalysis().brandNew.length }}</div>
+                      <div class="p-2 rounded bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800">
+                        <div class="text-[10px] uppercase font-bold text-blue-700 dark:text-blue-300">Novas Lojas</div>
+                        <div class="text-lg font-extrabold text-blue-800 dark:text-blue-200">{{ importAnalysis().brandNew.length }}</div>
                       </div>
                     </div>
 
                     @if (importAnalysis().duplicateRows.length > 0) {
-                      <div class="p-2 bg-slate-50 rounded-lg border border-slate-200 text-slate-600 text-[11px]">
+                      <div class="p-2 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px]">
                         ℹ️ <strong>{{ importAnalysis().duplicateRows.length }} linha(s) duplicada(s)</strong> na planilha serão ignoradas automaticamente.
                       </div>
                     }
 
                     @if (skippedImportLines().length > 0) {
-                      <div class="p-2.5 bg-rose-50 rounded-lg border border-rose-200 text-rose-800 text-[11px] space-y-1">
+                      <div class="p-2.5 bg-rose-50 dark:bg-rose-950/50 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-[11px] space-y-1">
                         <div class="font-bold">⚠️ {{ skippedImportLines().length }} linha(s) do texto não puderam ser lidas:</div>
                         @for (sk of skippedImportLines().slice(0, 3); track sk.lineNumber) {
                           <div class="font-mono text-[10px] truncate">Linha {{ sk.lineNumber }}: {{ sk.reason }} — "{{ sk.content }}"</div>
@@ -567,24 +567,24 @@ import {
 
                     <!-- Highlight Substituições Detectadas -->
                     @if (importAnalysis().replacements.length > 0) {
-                      <div class="p-3 bg-amber-50/90 rounded-lg border border-amber-300">
-                        <div class="font-bold text-amber-900 flex items-center gap-1.5 mb-1.5">
+                      <div class="p-3 bg-amber-50/90 dark:bg-amber-950/40 rounded-lg border border-amber-300 dark:border-amber-800">
+                        <div class="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 mb-1.5">
                           <span>🔄</span>
                           <span>{{ importAnalysis().replacements.length }} Substituição(ões) no mesmo espaço (LUC):</span>
                         </div>
                         <div class="space-y-1.5">
                           @for (rep of importAnalysis().replacements; track $index) {
-                            <div class="bg-white p-2 rounded border border-amber-200 text-[11px] flex flex-col gap-0.5">
+                            <div class="bg-white dark:bg-slate-900 p-2 rounded border border-amber-200 dark:border-amber-800 text-[11px] flex flex-col gap-0.5">
                               <div class="flex items-center justify-between font-mono">
-                                <span class="font-bold text-slate-800">LUC: {{ rep.luc }}</span>
-                                <span class="text-amber-700 font-semibold text-[10px] bg-amber-100 px-1.5 py-0.2 rounded">
+                                <span class="font-bold text-slate-800 dark:text-slate-100">LUC: {{ rep.luc }}</span>
+                                <span class="text-amber-700 dark:text-amber-300 font-semibold text-[10px] bg-amber-100 dark:bg-amber-950 px-1.5 py-0.2 rounded">
                                   {{ rep.reactivatedStore ? 'Retorno / Troca de Contrato' : 'Mudança de Contrato' }}
                                 </span>
                               </div>
-                              <div class="flex items-center gap-1.5 text-slate-600">
-                                <span class="text-red-600 line-through">Antiga: <strong>{{ rep.oldStore.name }}</strong> (Ctr: {{ rep.oldStore.contrato || '-' }})</span>
+                              <div class="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                <span class="text-red-600 dark:text-red-400 line-through">Antiga: <strong>{{ rep.oldStore.name }}</strong> (Ctr: {{ rep.oldStore.contrato || '-' }})</span>
                                 <span>➔</span>
-                                <span class="text-emerald-700 font-bold">Nova: {{ rep.newName }} (Ctr: {{ rep.newContrato || '-' }})</span>
+                                <span class="text-emerald-700 dark:text-emerald-400 font-bold">Nova: {{ rep.newName }} (Ctr: {{ rep.newContrato || '-' }})</span>
                               </div>
                               <span class="text-[10px] text-slate-400 italic">
                                 * Em {{ getTabName() }}, {{ rep.oldStore.name }} será substituída a partir de {{ importReferenceMonth() }} mantendo todo o histórico e sem afetar as demais utilidades.
@@ -597,39 +597,39 @@ import {
 
                     <!-- Lojas Ausentes a Inativar -->
                     @if (inactivateMissing() && importAnalysis().missingStores.length > 0) {
-                      <div class="p-2.5 bg-slate-100 rounded-lg border border-slate-200 text-slate-700 text-[11px]">
-                        <span class="font-bold text-slate-800">⚠️ {{ importAnalysis().missingStores.length }} loja(s) ativas de {{ getTabName() }} não constam nesta lista</span> e serão removidas da lista de {{ importReferenceMonth() }} (histórico preservado).
+                      <div class="p-2.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-[11px]">
+                        <span class="font-bold text-slate-800 dark:text-slate-100">⚠️ {{ importAnalysis().missingStores.length }} loja(s) ativas de {{ getTabName() }} não constam nesta lista</span> e serão removidas da lista de {{ importReferenceMonth() }} (histórico preservado).
                       </div>
                     }
 
                     @if (importHiddenInheritCount() > 0) {
-                      <div class="p-2 bg-purple-50 rounded-lg border border-purple-200 text-purple-800 text-[11px]">
+                      <div class="p-2 bg-purple-50 dark:bg-purple-950/50 rounded-lg border border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-200 text-[11px]">
                         🙈 <strong>{{ importHiddenInheritCount() }} loja(s)</strong> manterão/herdarão automaticamente o status <strong>Só ADM</strong> em {{ getTabName() }}.
                       </div>
                     }
 
                     <!-- Table Preview -->
-                    <div class="rounded border border-slate-200 overflow-hidden">
+                    <div class="rounded border border-slate-200 dark:border-slate-700 overflow-hidden">
                       <table class="w-full text-left border-collapse text-xs">
-                        <thead class="bg-slate-50 sticky top-0 border-b border-slate-200">
+                        <thead class="bg-slate-50 dark:bg-slate-800 sticky top-0 border-b border-slate-200 dark:border-slate-700">
                           <tr>
-                            <th class="p-2 font-bold text-slate-700 w-20">LUC</th>
-                            <th class="p-2 font-bold text-slate-700 w-24">Contrato</th>
-                            <th class="p-2 font-bold text-slate-700">Nome da Loja</th>
-                            <th class="p-2 font-bold text-slate-700 text-right">Ação</th>
+                            <th class="p-2 font-bold text-slate-700 dark:text-slate-200 w-20">LUC</th>
+                            <th class="p-2 font-bold text-slate-700 dark:text-slate-200 w-24">Contrato</th>
+                            <th class="p-2 font-bold text-slate-700 dark:text-slate-200">Nome da Loja</th>
+                            <th class="p-2 font-bold text-slate-700 dark:text-slate-200 text-right">Ação</th>
                           </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100">
+                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
                           @for (item of parsedImportData(); track $index) {
                             @let action = importAnalysis().rowActions[$index];
                             @let willBeHidden = importAnalysis().willBeHiddenFromTech?.[$index];
-                            <tr class="hover:bg-slate-50" [class.bg-amber-50]="action === 'replacement'">
-                              <td class="p-2 font-mono font-bold text-slate-700">{{ item.luc }}</td>
-                              <td class="p-2 font-mono text-slate-600">{{ item.contrato || '-' }}</td>
-                              <td class="p-2 text-slate-800 font-medium">
+                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60" [class.bg-amber-50]="action === 'replacement'" [class.dark:bg-amber-950/30]="action === 'replacement'">
+                              <td class="p-2 font-mono font-bold text-slate-700 dark:text-slate-200">{{ item.luc }}</td>
+                              <td class="p-2 font-mono text-slate-600 dark:text-slate-300">{{ item.contrato || '-' }}</td>
+                              <td class="p-2 text-slate-800 dark:text-slate-100 font-medium">
                                 <span>{{ item.name }}</span>
                                 @if (willBeHidden && action !== 'duplicate') {
-                                  <span class="ml-1.5 inline-flex items-center text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-bold" title="Herdará automaticamente o status Só ADM nesta utilidade">🙈 Só ADM</span>
+                                  <span class="ml-1.5 inline-flex items-center text-[10px] bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-200 px-1.5 py-0.5 rounded font-bold" title="Herdará automaticamente o status Só ADM nesta utilidade">🙈 Só ADM</span>
                                 }
                               </td>
                               <td class="p-2 text-right">
@@ -654,9 +654,9 @@ import {
                 </div>
 
                 @if (parsedImportData().length > 0) {
-                  <div class="p-2.5 bg-teal-50 border-t border-teal-100 text-[11px] text-teal-800 flex justify-between items-center px-4">
+                  <div class="p-2.5 bg-teal-50 dark:bg-teal-950/60 border-t border-teal-100 dark:border-teal-800 text-[11px] text-teal-800 dark:text-teal-200 flex justify-between items-center px-4">
                     <span>Vigência: <strong>{{ importReferenceMonth() }}</strong> em <strong>{{ getTabName() }}</strong></span>
-                    <button (click)="confirmMonthlyImport()" [disabled]="isImporting()" class="font-bold text-teal-800 hover:text-teal-900 disabled:opacity-50 underline">
+                    <button type="button" (click)="confirmMonthlyImport()" [disabled]="isImporting()" class="font-bold text-teal-800 dark:text-teal-200 hover:text-teal-900 dark:hover:text-white disabled:opacity-50 underline cursor-pointer">
                       {{ isImporting() ? 'Sincronizando...' : 'Aplicar Atualizações Agora →' }}
                     </button>
                   </div>
@@ -977,6 +977,7 @@ export class StoreManagerComponent {
 
   prevMonth() {
     const [year, month] = this.consultationMonth().split('-').map(Number);
+    if (!year || !month) return;
     const d = new Date(year, month - 2, 1);
     const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     this.onConsultationMonthChange(ym);
@@ -984,6 +985,7 @@ export class StoreManagerComponent {
 
   nextMonth() {
     const [year, month] = this.consultationMonth().split('-').map(Number);
+    if (!year || !month) return;
     const d = new Date(year, month, 1);
     const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     this.onConsultationMonthChange(ym);
@@ -1022,11 +1024,16 @@ export class StoreManagerComponent {
 
     if (!confirmed) return;
 
-    this.storeService.clearMonthlyStoreList(type, month);
-    await this.historyService.clearBillForMonth(type, month);
-    await this.storeService.pruneOrphanStores(type);
-    await this.storeService.flushSyncToSupabase();
-    this.indexedDb.showToast(`🗑️ Lojas e rateio de ${tabName} (${month}) apagados do sistema e do Supabase!`);
+    try {
+      this.storeService.clearMonthlyStoreList(type, month);
+      await this.historyService.clearBillForMonth(type, month);
+      await this.storeService.pruneOrphanStores(type);
+      await this.storeService.flushSyncToSupabase();
+      this.indexedDb.showToast(`🗑️ Lojas e rateio de ${tabName} (${month}) apagados do sistema e do Supabase!`);
+    } catch (err) {
+      console.error('Erro ao apagar lojas do mês:', err);
+      this.indexedDb.showToast('⚠️ Erro ao apagar lojas do mês. Tente novamente.');
+    }
   }
 
   isStoreActiveInSelectedMonth(store: Store): boolean {
@@ -1086,10 +1093,15 @@ export class StoreManagerComponent {
     );
     if (!confirmed) return;
 
-    const res = await this.storeService.pruneOrphanStores(this.activeTab());
-    this.indexedDb.showToast(
-      `🧹 Limpeza concluída em ${tabName}: ${res.unlinkedCount} desvinculada(s), ${res.deletedCount} removida(s) do Catálogo Geral.`
-    );
+    try {
+      const res = await this.storeService.pruneOrphanStores(this.activeTab());
+      this.indexedDb.showToast(
+        `🧹 Limpeza concluída em ${tabName}: ${res.unlinkedCount} desvinculada(s), ${res.deletedCount} removida(s) do Catálogo Geral.`
+      );
+    } catch (err) {
+      console.error('Erro ao limpar lojas sem mês:', err);
+      this.indexedDb.showToast('⚠️ Erro ao limpar lojas órfãs.');
+    }
   }
 
   async confirmClearAllCatalog() {
@@ -1099,8 +1111,13 @@ export class StoreManagerComponent {
     );
     if (!confirmed) return;
 
-    await this.storeService.clearAllCatalogStores();
-    this.indexedDb.showToast(`🗑️ Catálogo Geral e listas mensais zerados com sucesso!`);
+    try {
+      await this.storeService.clearAllCatalogStores();
+      this.indexedDb.showToast(`🗑️ Catálogo Geral e listas mensais zerados com sucesso!`);
+    } catch (err) {
+      console.error('Erro ao zerar catálogo:', err);
+      this.indexedDb.showToast('⚠️ Erro ao zerar catálogo. Tente novamente.');
+    }
   }
 
   isHiddenForActiveTab(store: Store): boolean {
@@ -1304,18 +1321,24 @@ export class StoreManagerComponent {
   }
 
   isValid() {
-    return this.newLuc.trim() && this.newStoreName.trim();
+    return (
+      Boolean(this.newLuc.trim()) &&
+      Boolean(this.newStoreName.trim()) &&
+      (this.newUsesLuz || this.newUsesAgua || this.newUsesGas)
+    );
   }
 
   saveStore() {
     if (this.isValid()) {
+      const parsedRoute =
+        this.newRouteOrder !== null && this.newRouteOrder !== undefined && (this.newRouteOrder as any) !== ''
+          ? Number(this.newRouteOrder)
+          : NaN;
       const storePayload = {
         luc: this.newLuc.trim(),
         contrato: this.newContrato.trim(),
         name: this.newStoreName.trim(),
-        routeOrder: this.newRouteOrder !== null && this.newRouteOrder !== undefined && (this.newRouteOrder as any) !== '' 
-          ? Number(this.newRouteOrder) 
-          : undefined,
+        routeOrder: !isNaN(parsedRoute) && parsedRoute > 0 ? parsedRoute : undefined,
         active: this.newIsActive,
         usesLuz: this.newUsesLuz,
         usesAgua: this.newUsesAgua,
@@ -1389,18 +1412,33 @@ export class StoreManagerComponent {
     const store = this.storeToDelete();
     if (!store) return;
     this.storeToDelete.set(null);
-    this.historyService.removeStoreFromAllBills(store.id);
-    await this.storeService.removeStore(store.id);
-    this.indexedDb.showToast(`🗑️ Loja "${store.name}" (${store.luc}) excluída definitivamente do sistema e do Supabase.`);
+    try {
+      this.historyService.removeStoreFromAllBills(store.id);
+      await this.storeService.removeStore(store.id);
+      this.indexedDb.showToast(`🗑️ Loja "${store.name}" (${store.luc}) excluída definitivamente do sistema e do Supabase.`);
+    } catch (err) {
+      console.error('Erro ao excluir loja:', err);
+      this.indexedDb.showToast('⚠️ Erro ao excluir loja. Tente novamente.');
+    }
   }
 
   async refreshStores() {
-    await this.storeService.refreshStoresFromSupabase();
+    try {
+      await this.storeService.refreshStoresFromSupabase();
+    } catch (err) {
+      console.error('Erro ao atualizar lojas:', err);
+      this.indexedDb.showToast('⚠️ Erro ao atualizar lojas da nuvem.');
+    }
   }
 
 
   async loadDemoStores() {
-    await this.storeService.loadDemoStores();
+    try {
+      await this.storeService.loadDemoStores();
+    } catch (err) {
+      console.error('Erro ao carregar lojas de exemplo:', err);
+      this.indexedDb.showToast('⚠️ Erro ao carregar lojas de exemplo.');
+    }
   }
 
   // --- PARSE DA IMPORTAÇÃO (LUC, CONTRATO, NOME) ---
@@ -1424,11 +1462,19 @@ export class StoreManagerComponent {
     const isCsv = file.name.toLowerCase().endsWith('.csv');
     const reader = new FileReader();
 
+    reader.onerror = () => {
+      alert('Não foi possível ler o arquivo selecionado.');
+    };
+
     reader.onload = (e: any) => {
       try {
         if (isCsv) {
           const text = String(e.target?.result || '');
           const grid = parseTextToGrid(text);
+          if (grid.length === 0) {
+            alert('A planilha selecionada está vazia.');
+            return;
+          }
           this.importWorkbookSheets.set([{ name: file.name, grid }]);
           this.selectedImportSheetIndex.set(0);
           this.applyStoreSheetGrid(grid, file.name);
@@ -1595,6 +1641,9 @@ export class StoreManagerComponent {
       }
 
       alert(msg);
+    } catch (err) {
+      console.error('Erro na importação mensal de lojas:', err);
+      this.indexedDb.showToast('⚠️ Erro ao aplicar importação mensal. Tente novamente.');
     } finally {
       this.isImporting.set(false);
     }

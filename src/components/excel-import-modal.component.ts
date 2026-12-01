@@ -1420,6 +1420,9 @@ export class ExcelImportModalComponent implements OnChanges {
     this.previewSearch.set('');
     const isCsv = file.name.toLowerCase().endsWith('.csv');
     const reader = new FileReader();
+    reader.onerror = () => {
+      alert('Não foi possível ler o arquivo selecionado.');
+    };
     reader.onload = (e: any) => {
       try {
         if (isCsv) {

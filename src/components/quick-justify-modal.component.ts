@@ -7,8 +7,8 @@ import { CommonModule } from '@angular/common';
   imports: [CommonModule],
   template: `
     @if (isOpen && store) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fadeIn">
-        <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+      <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in" role="dialog" aria-modal="true" (click)="onClose()">
+        <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4" (click)="$event.stopPropagation()">
           <div class="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <div>
               <div class="flex items-center gap-2">
@@ -24,7 +24,7 @@ import { CommonModule } from '@angular/common';
               <h3 class="font-bold text-slate-900 dark:text-white text-base mt-1.5">{{ store.storeName }}</h3>
               <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Selecione o motivo da justificativa para registro em campo e no Excel:</p>
             </div>
-            <button (click)="onClose()" class="text-slate-400 hover:text-slate-700 dark:hover:text-white text-lg font-bold cursor-pointer">✕</button>
+            <button type="button" (click)="onClose()" aria-label="Fechar" class="text-slate-400 hover:text-slate-700 dark:hover:text-white text-lg font-bold cursor-pointer">✕</button>
           </div>
 
           <!-- Opções de Justificativa em 1 Toque -->

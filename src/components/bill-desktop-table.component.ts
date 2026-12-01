@@ -373,13 +373,21 @@ import {
                       <!-- Observação de Campo Desktop -->
                       <td class="p-3 border-r border-slate-100 dark:border-slate-800 text-right">
                         @if (item.note) {
-                          <span class="inline-block max-w-[100px] truncate bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 rounded text-[10px] shadow-2xs font-medium" [title]="item.note">
-                            {{ item.note }}
-                          </span>
-                        } @else {
-                          <button (click)="openNoteEditor.emit({ storeId: item.storeId })" class="text-[10px] text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition-colors cursor-pointer">
+                          @if (canEdit) {
+                            <button type="button" (click)="openNoteEditor.emit({ storeId: item.storeId, currentNote: item.note })" class="inline-block max-w-[100px] truncate bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 rounded text-[10px] shadow-2xs font-medium cursor-pointer" [title]="item.note + ' (clique para editar)'">
+                              {{ item.note }}
+                            </button>
+                          } @else {
+                            <span class="inline-block max-w-[100px] truncate bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 rounded text-[10px] shadow-2xs font-medium" [title]="item.note">
+                              {{ item.note }}
+                            </span>
+                          }
+                        } @else if (canEdit) {
+                          <button type="button" (click)="openNoteEditor.emit({ storeId: item.storeId })" class="text-[10px] text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition-colors cursor-pointer">
                             + nota
                           </button>
+                        } @else {
+                          <span class="text-[10px] text-slate-400">—</span>
                         }
                       </td>
                       <!-- Foto do Medidor Desktop -->
@@ -401,20 +409,22 @@ import {
                                 <span class="text-[9px] text-amber-500" title="Salva localmente no IndexedDB, pendente envio para nuvem">⏳</span>
                               }
                             </button>
-                            <button type="button" 
-                              (click)="runOcr.emit(item.storeId)" 
-                              class="inline-flex items-center px-1.5 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded text-[9px] font-bold transition-all cursor-pointer shadow-2xs"
-                              title="Ler visor com IA (Groq Qwen ou Gemini)">
-                              <span>⚡</span>
-                            </button>
-                            <button type="button" 
-                              (click)="deletePhoto.emit({ storeId: item.storeId, storeName: item.storeName })" 
-                              class="p-0.5 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer text-[10px]"
-                              title="Excluir foto do medidor">
-                              <span>🗑️</span>
-                            </button>
+                            @if (canEdit) {
+                              <button type="button" 
+                                (click)="runOcr.emit(item.storeId)" 
+                                class="inline-flex items-center px-1.5 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded text-[9px] font-bold transition-all cursor-pointer shadow-2xs"
+                                title="Ler visor com IA (Groq Qwen ou Gemini)">
+                                <span>⚡</span>
+                              </button>
+                              <button type="button" 
+                                (click)="deletePhoto.emit({ storeId: item.storeId, storeName: item.storeName })" 
+                                class="p-0.5 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer text-[10px]"
+                                title="Excluir foto do medidor">
+                                <span>🗑️</span>
+                              </button>
+                            }
                           </div>
-                        } @else {
+                        } @else if (canEdit) {
                           <label class="cursor-pointer text-[10px] text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 inline-flex items-center gap-0.5 transition-colors">
                             <span>+ foto</span>
                             <input type="file" 
@@ -423,6 +433,8 @@ import {
                               (change)="photoCaptured.emit({ event: $event, storeId: item.storeId, storeName: item.storeName, luc: item.luc, currentReading: item.currentReading })" 
                               class="hidden">
                           </label>
+                        } @else {
+                          <span class="text-[10px] text-slate-400">—</span>
                         }
                       </td>
                       <td class="p-3 text-right font-mono font-black tabular-nums text-sm bg-slate-50/70 dark:bg-slate-950/50 border-l border-slate-100 dark:border-slate-800"
@@ -453,7 +465,7 @@ import {
                   }
                   @if (rows.length === 0) {
                     <tr>
-                      <td colspan="15" class="p-10 text-center text-slate-400 text-xs">
+                      <td [attr.colspan]="utilityType === 'gas' ? 13 : (utilityType === 'luz' ? 11 : 10)" class="p-10 text-center text-slate-400 text-xs">
                         @if (statusFilter === 'prev_missing') {
                           <div class="py-6 space-y-2 max-w-md mx-auto">
                             <div class="text-4xl">✨</div>
@@ -475,9 +487,11 @@ import {
                               Nenhuma lista de lojas foi importada para <strong>{{ selectedMonth }}</strong>.
                               Os meses sem importação permanecem em branco.
                             </p>
-                            <a href="#stores" class="inline-block mt-2 px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-bold transition-colors">
-                              Ir para a aba Lojas e Subir Lista Mensal
-                            </a>
+                            @if (canConfigureBill) {
+                              <a href="#stores" class="inline-block mt-2 px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded text-xs font-bold transition-colors">
+                                Ir para a aba Lojas e Subir Lista Mensal
+                              </a>
+                            }
                           </div>
                         } @else {
                           Nenhuma loja encontrada para os filtros selecionados.

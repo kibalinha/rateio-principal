@@ -21,7 +21,7 @@ export type LuzConsumptionMap = {
     <div class="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden transition-colors">
 
       <!-- Mobile Toggle Header for Config -->
-      <button (click)="toggleConfig.emit()" class="w-full md:hidden flex justify-between items-center p-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
+      <button type="button" (click)="toggleConfig.emit()" class="w-full md:hidden flex justify-between items-center p-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
          <h2 class="text-base font-bold text-slate-800 dark:text-white flex items-center gap-2">
            <span class="p-1 rounded bg-slate-200 dark:bg-slate-700 text-xs">⚙️</span> Configuração
          </h2>
@@ -61,11 +61,11 @@ export type LuzConsumptionMap = {
           <div class="space-y-3 p-4 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
             <div class="flex justify-between items-center border-b border-slate-200 dark:border-slate-700 pb-2 mb-2">
               <h3 class="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Custos (R$)</h3>
-              @if (canConfigureBill) {
-                <button (click)="addCostItem.emit()" class="text-xs flex items-center gap-1 text-accent font-medium hover:text-blue-700 transition-colors">
+              @if (canConfigure) {
+                <button type="button" (click)="addCostItem.emit()" class="text-xs flex items-center gap-1 text-accent font-medium hover:text-blue-700 transition-colors cursor-pointer">
                   <span>+ Item</span>
                 </button>
-              } @else {
+              } @else if (!canConfigureBill) {
                 <span class="text-[10px] text-slate-400 dark:text-slate-500 font-medium flex items-center gap-1" title="Apenas o Administrador pode alterar custos">
                   <span>🔒 Somente Admin</span>
                 </span>
@@ -90,9 +90,10 @@ export type LuzConsumptionMap = {
                     class="w-24 px-2 py-1 text-sm border border-slate-300 dark:border-slate-700 rounded text-right font-mono focus:ring-1 focus:ring-warning bg-white dark:bg-slate-800 text-slate-900 dark:text-white disabled:bg-slate-100 dark:disabled:bg-slate-900"
                     placeholder="0.00">
 
-                  @if (canConfigureBill) {
-                    <button (click)="removeCostItem.emit(item.id)"
-                      class="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded transition-colors md:opacity-0 group-hover:opacity-100">
+                  @if (canConfigure) {
+                    <button type="button" (click)="removeCostItem.emit(item.id)"
+                      aria-label="Remover item de custo"
+                      class="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded transition-colors md:opacity-0 group-hover:opacity-100 cursor-pointer">
                       ×
                     </button>
                   }
