@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, signal } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges, signal } from '@angular/core';
 import { CommonModule, DecimalPipe } from '@angular/common';
 
 @Component({
@@ -31,7 +31,7 @@ import { CommonModule, DecimalPipe } from '@angular/common';
                 </p>
               </div>
             </div>
-            <button (click)="onClose()" 
+            <button type="button" (click)="onClose()" aria-label="Fechar"
               class="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors text-base font-bold cursor-pointer">
               ✕
             </button>
@@ -254,7 +254,7 @@ import { CommonModule, DecimalPipe } from '@angular/common';
     }
   `
 })
-export class PrevMonthAuditModalComponent {
+export class PrevMonthAuditModalComponent implements OnChanges {
   @Input() isOpen = false;
   @Input() audit: any = null;
   @Input() selectedMonth = '';
@@ -270,6 +270,12 @@ export class PrevMonthAuditModalComponent {
   @Output() closed = new EventEmitter<void>();
 
   tab = signal<'pending' | 'completed'>('pending');
+
+  ngOnChanges(changes: SimpleChanges) {
+    if (changes['isOpen'] && changes['isOpen'].currentValue === true && !changes['isOpen'].previousValue) {
+      this.tab.set('pending');
+    }
+  }
 
   onClose() {
     this.closed.emit();

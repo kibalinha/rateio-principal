@@ -1,4 +1,4 @@
-import { Injectable, signal } from '@angular/core';
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 
 import { AppView } from '../models';
 
@@ -8,6 +8,8 @@ export type { AppView };
   providedIn: 'root'
 })
 export class NavigationService {
+  private destroyRef = inject(DestroyRef, { optional: true });
+
   currentView = signal<AppView>(this.getInitialView());
   queryParams = signal<Record<string, string>>(this.getInitialParams());
   isLocked = signal<boolean>(false);
@@ -15,13 +17,42 @@ export class NavigationService {
   private lockTimer: any = null;
   private lastLockTimestamp = 0;
 
+  private readonly onHashChange = () => {
+    const parsed = this.parseHash(window.location.hash);
+    if (parsed.view) {
+      if (this.isRecentlyLocked() && this.currentView() === 'calculator' && parsed.view !== 'calculator') {
+        console.warn('[NavigationService] Hashchange para', parsed.view, 'bloqueado devido à atividade recente de câmera. Mantendo calculadora.');
+        try {
+          window.history.replaceState(null, '', '#calculator');
+        } catch (e) {}
+        return;
+      }
+
+      this.queryParams.set(parsed.params);
+      if (this.currentView() !== parsed.view) {
+        this.currentView.set(parsed.view);
+        try {
+          localStorage.setItem('shop_rateio_current_view', parsed.view);
+        } catch (e) {}
+      }
+    }
+  };
+
+  private readonly onWindowFocusOrPageShow = () => {
+    if (this.currentView() === 'calculator' || this.isRecentlyLocked()) {
+      this.lockNavigation(1800);
+    }
+  };
+
   constructor() {
     this.setupWindowListeners();
   }
 
   private parseHash(rawHash: string): { view: AppView | null; params: Record<string, string> } {
     const clean = (rawHash || '').replace(/^#\/?/, '');
-    const [viewPart, queryPart] = clean.split('?');
+    const qIdx = clean.indexOf('?');
+    const viewPart = qIdx >= 0 ? clean.slice(0, qIdx) : clean;
+    const queryPart = qIdx >= 0 ? clean.slice(qIdx + 1) : '';
     const params: Record<string, string> = {};
     if (queryPart) {
       try {
@@ -120,39 +151,20 @@ export class NavigationService {
     if (typeof window === 'undefined') return;
 
     // Escuta mudanças de hash na URL, mas protege contra popstate/back involuntário do Android ao fechar a câmera
-    window.addEventListener('hashchange', () => {
-      const parsed = this.parseHash(window.location.hash);
-      if (parsed.view) {
-        if (this.isRecentlyLocked() && this.currentView() === 'calculator' && parsed.view !== 'calculator') {
-          console.warn('[NavigationService] Hashchange para', parsed.view, 'bloqueado devido à atividade recente de câmera. Mantendo calculadora.');
-          try {
-            window.history.replaceState(null, '', '#calculator');
-          } catch (e) {}
-          return;
-        }
-
-        this.queryParams.set(parsed.params);
-        if (this.currentView() !== parsed.view) {
-          this.currentView.set(parsed.view);
-          try {
-            localStorage.setItem('shop_rateio_current_view', parsed.view);
-          } catch (e) {}
-        }
-      }
-    });
-
+    window.addEventListener('hashchange', this.onHashChange);
     // Quando a janela do navegador recupera o foco (ex: técnico bateu a foto e o app de câmera fechou)
-    window.addEventListener('focus', () => {
-      if (this.currentView() === 'calculator' || this.isRecentlyLocked()) {
-        this.lockNavigation(1800);
-      }
-    });
-
+    window.addEventListener('focus', this.onWindowFocusOrPageShow);
     // Caso de tab restore por restrição de memória no mobile
-    window.addEventListener('pageshow', () => {
-      if (this.currentView() === 'calculator' || this.isRecentlyLocked()) {
-        this.lockNavigation(1800);
+    window.addEventListener('pageshow', this.onWindowFocusOrPageShow);
+
+    this.destroyRef?.onDestroy(() => {
+      if (this.lockTimer) {
+        clearTimeout(this.lockTimer);
+        this.lockTimer = null;
       }
+      window.removeEventListener('hashchange', this.onHashChange);
+      window.removeEventListener('focus', this.onWindowFocusOrPageShow);
+      window.removeEventListener('pageshow', this.onWindowFocusOrPageShow);
     });
   }
 }

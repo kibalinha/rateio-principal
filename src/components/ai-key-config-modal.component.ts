@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, OnInit } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnInit, OnChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
@@ -8,8 +8,8 @@ import { FormsModule } from '@angular/forms';
   imports: [CommonModule, FormsModule],
   template: `
     @if (isOpen) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in" role="dialog" aria-modal="true" (click)="onClose()">
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4" (click)="$event.stopPropagation()">
           <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div class="flex items-center gap-2">
               <span class="text-2xl">🤖</span>
@@ -18,7 +18,7 @@ import { FormsModule } from '@angular/forms';
                 <p class="text-xs text-slate-500 dark:text-slate-400">Configure para leitura automática de relógios por foto (OCR)</p>
               </div>
             </div>
-            <button (click)="onClose()" class="text-slate-400 hover:text-slate-600 text-lg p-1 cursor-pointer">✕</button>
+            <button type="button" (click)="onClose()" aria-label="Fechar" class="text-slate-400 hover:text-slate-600 text-lg p-1 cursor-pointer">✕</button>
           </div>
 
           <div class="space-y-4 text-xs">
@@ -85,7 +85,7 @@ import { FormsModule } from '@angular/forms';
     }
   `
 })
-export class AiKeyConfigModalComponent implements OnInit {
+export class AiKeyConfigModalComponent implements OnInit, OnChanges {
   @Input() isOpen = false;
   @Input() groqKey = '';
   @Input() geminiKey = '';

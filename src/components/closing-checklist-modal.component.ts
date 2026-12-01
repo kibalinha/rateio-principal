@@ -34,7 +34,7 @@ import { CommonModule, CurrencyPipe, DecimalPipe, DatePipe } from '@angular/comm
                 </p>
               </div>
             </div>
-            <button (click)="onClose()" class="text-slate-400 hover:text-white text-xl font-bold p-1 cursor-pointer">✕</button>
+            <button type="button" (click)="onClose()" aria-label="Fechar" class="text-slate-400 hover:text-white text-xl font-bold p-1 cursor-pointer">✕</button>
           </div>
 
           <!-- Corpo com os 5 Pilares de Segurança -->

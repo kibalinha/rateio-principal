@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, ElementRef, EventEmitter, HostListener, Input, Output, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Store, StoreAlertInfo, StoreStatusFilter } from '../models';
 import { formatMonthLabel } from '../services/store-report.helpers';
@@ -182,7 +182,7 @@ import { formatMonthLabel } from '../services/store-report.helpers';
                       Nenhuma loja encontrada para o filtro atual.
                       @if (searchQuery) {
                         <div class="mt-2">
-                          <button (click)="searchQueryChange.emit('')" class="text-teal-600 font-semibold underline">
+                          <button type="button" (click)="searchQueryChange.emit('')" class="text-teal-600 font-semibold underline cursor-pointer">
                             Limpar busca "{{ searchQuery }}"
                           </button>
                         </div>
@@ -269,6 +269,22 @@ export class StoreReportSelectorComponent {
   @Output() previousStore = new EventEmitter<void>();
   @Output() nextStore = new EventEmitter<void>();
   @Output() toggleOnlyWithUtility = new EventEmitter<void>();
+
+  private elRef = inject(ElementRef<HTMLElement>);
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    if (this.isDropdownOpen && !this.elRef.nativeElement.contains(event.target as Node)) {
+      this.dropdownOpenChange.emit(false);
+    }
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.isDropdownOpen) {
+      this.dropdownOpenChange.emit(false);
+    }
+  }
 
   formatMonth(period: string): string {
     return formatMonthLabel(period);

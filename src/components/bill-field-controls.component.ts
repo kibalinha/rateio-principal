@@ -277,29 +277,12 @@ export interface FieldStatsSummary {
             </div>
           }
         </div>
-
-        <!-- Mobile View Mode Toggle (Cards vs Step Rota) -->
-        <div class="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 self-start sm:self-auto shrink-0 md:hidden">
-          <button type="button"
-            (click)="mobileViewModeChange.emit('cards')"
-            [class]="mobileViewMode === 'cards' ? 'bg-slate-900 dark:bg-teal-600 text-white font-bold' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
-            class="px-2.5 py-1 text-xs rounded transition-all flex items-center gap-1 cursor-pointer">
-            <span>📱 Lista</span>
-          </button>
-          <button type="button"
-            (click)="mobileViewModeChange.emit('step')"
-            [class]="mobileViewMode === 'step' ? 'bg-teal-600 dark:bg-teal-500 text-white font-bold' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'"
-            class="px-2.5 py-1 text-xs rounded transition-all flex items-center gap-1 cursor-pointer"
-            title="Modo focado para caminhar loja por loja">
-            <span>🎯 Modo Rota</span>
-          </button>
-        </div>
       </div>
 
       <!-- Search Bar, Status Filter Chips & Sort Selector -->
-      <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+      <div class="flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-3">
         <!-- Search Box -->
-        <div class="relative flex-1 group">
+        <div class="relative flex-1 min-w-[220px] group">
           <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-teal-500 transition-colors text-xs">🔍</span>
           <input type="text"
             [ngModel]="searchQuery"
@@ -307,13 +290,13 @@ export interface FieldStatsSummary {
             placeholder="Buscar loja por Nome, LUC ou Contrato..."
             class="w-full pl-9 pr-8 py-2 text-xs bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 transition-all shadow-2xs font-medium">
           @if (searchQuery) {
-            <button (click)="searchQueryChange.emit('')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs cursor-pointer transition-colors" title="Limpar busca">
+            <button type="button" (click)="searchQueryChange.emit('')" aria-label="Limpar busca" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs cursor-pointer transition-colors" title="Limpar busca">
               ✕
             </button>
           }
         </div>
 
-        <div class="flex items-center gap-2.5 flex-wrap shrink-0">
+        <div class="flex items-center gap-2.5 flex-wrap">
           <!-- Sort Selector -->
           <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs shadow-2xs">
             <span class="text-[10px] uppercase font-black text-slate-400 dark:text-slate-500 px-1.5 hidden sm:inline tracking-wider">Ordem:</span>
@@ -344,7 +327,7 @@ export interface FieldStatsSummary {
           </div>
 
           <!-- Filter Chips -->
-          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button"
               (click)="statusFilterChange.emit('all')"
               [class]="statusFilter === 'all' ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-extrabold shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'"

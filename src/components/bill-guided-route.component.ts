@@ -29,10 +29,10 @@ import {
                         <div class="flex items-center justify-between text-xs">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="text-xs font-black px-2.5 py-1 bg-indigo-100 dark:bg-indigo-950/90 text-indigo-900 dark:text-indigo-200 rounded-full font-mono border border-indigo-200 dark:border-indigo-800">
-                              📍 Rota #{{ stepStore.routeOrder || (stepIndex + 1) }}
+                              📍 Rota #{{ stepStore.routeOrder || (safeStepIndex + 1) }}
                             </span>
                             <span class="text-xs font-bold px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-full font-mono">
-                              Loja {{ stepIndex + 1 }} de {{ fieldTableData.length }}
+                              Loja {{ safeStepIndex + 1 }} de {{ fieldTableData.length }}
                             </span>
                             @if (stepStore.isRead) {
                               <span class="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/70 px-2.5 py-1 rounded-full border border-emerald-300 dark:border-emerald-800 shadow-2xs">
@@ -75,7 +75,8 @@ import {
                         <!-- Seletor Dropdown Rápido de Lojas na Rota -->
                         <div class="pt-1">
                           <select 
-                            [ngModel]="stepIndex" 
+                            aria-label="Selecionar loja na rota"
+                            [ngModel]="safeStepIndex" 
                             (ngModelChange)="stepIndexChange.emit($event)"
                             class="w-full text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-2 font-mono text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-teal-500">
                             @for (st of fieldTableData; track st.storeId; let sIdx = $index) {
@@ -101,8 +102,9 @@ import {
                             }
                             <button type="button" 
                               (click)="toggleExcludeFromBill.emit(stepStore.storeId)" 
+                              [disabled]="!canConfigure"
                               [title]="stepStore.excludedFromBill ? 'Esta loja está FORA DO SAP (seu consumo e custo vão para a Área Comum). Clique para incluir no SAP.' : 'Esta loja entra no Valor SAP. Clique para transferir seu valor para a Área Comum (Fora do SAP).'"
-                              class="text-xs font-bold px-2.5 py-1 rounded-lg cursor-pointer flex items-center gap-1.5 transition-all border shadow-2xs"
+                              class="text-xs font-bold px-2.5 py-1 rounded-lg cursor-pointer flex items-center gap-1.5 transition-all border shadow-2xs disabled:opacity-60 disabled:cursor-default"
                               [class]="stepStore.excludedFromBill 
                                 ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700' 
                                 : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'">
@@ -250,26 +252,28 @@ import {
                                       <span class="text-amber-500 font-bold" title="Salva localmente">💾 Local</span>
                                     }
                                   </div>
-                                  <div class="flex items-center gap-2">
-                                    <button type="button" 
-                                      (click)="runOcr.emit(stepStore.storeId)"
-                                      [disabled]="isReadingOcr === stepStore.storeId"
-                                      class="text-[11px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer flex items-center gap-1">
-                                      <span>⚡ Reler com IA</span>
-                                    </button>
-                                    <label class="text-[11px] text-slate-500 dark:text-slate-400 hover:underline cursor-pointer">
-                                      <span>Trocar</span>
-                                      <input type="file" accept="image/*" capture="environment" (change)="photoCaptured.emit({ event: $event, storeId: stepStore.storeId, storeName: stepStore.storeName, luc: stepStore.luc, currentReading: stepStore.currentReading })" class="hidden">
-                                    </label>
-                                    <button type="button" 
-                                      (click)="deletePhoto.emit({ storeId: stepStore.storeId, storeName: stepStore.storeName })" 
-                                      class="text-[11px] text-rose-500 dark:text-rose-400 hover:underline cursor-pointer">
-                                      <span>Excluir</span>
-                                    </button>
-                                  </div>
+                                  @if (canEdit) {
+                                    <div class="flex items-center gap-2">
+                                      <button type="button" 
+                                        (click)="runOcr.emit(stepStore.storeId)"
+                                        [disabled]="isReadingOcr === stepStore.storeId"
+                                        class="text-[11px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer flex items-center gap-1">
+                                        <span>⚡ Reler com IA</span>
+                                      </button>
+                                      <label class="text-[11px] text-slate-500 dark:text-slate-400 hover:underline cursor-pointer">
+                                        <span>Trocar</span>
+                                        <input type="file" accept="image/*" capture="environment" (change)="photoCaptured.emit({ event: $event, storeId: stepStore.storeId, storeName: stepStore.storeName, luc: stepStore.luc, currentReading: stepStore.currentReading })" class="hidden">
+                                      </label>
+                                      <button type="button" 
+                                        (click)="deletePhoto.emit({ storeId: stepStore.storeId, storeName: stepStore.storeName })" 
+                                        class="text-[11px] text-rose-500 dark:text-rose-400 hover:underline cursor-pointer">
+                                        <span>Excluir</span>
+                                      </button>
+                                    </div>
+                                  }
                                 </div>
                               </div>
-                            } @else {
+                            } @else if (canEdit) {
                               <label class="cursor-pointer flex flex-col items-center justify-center p-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 active:scale-95 text-white font-bold text-xs transition-all shadow-sm">
                                 @if (isCapturingPhoto === stepStore.storeId) {
                                   <span class="animate-spin text-lg mb-1">⏳</span>
@@ -285,6 +289,10 @@ import {
                                        class="hidden"
                                        [disabled]="isCapturingPhoto === stepStore.storeId">
                               </label>
+                            } @else {
+                              <div class="p-3 rounded-xl border border-teal-200/60 dark:border-teal-800/60 text-center text-xs text-slate-500 dark:text-slate-400 italic">
+                                Nenhuma foto registrada neste mês
+                              </div>
                             }
                           </div>
                         </div>
@@ -470,17 +478,21 @@ import {
                               {{ stepStore.validationAlert.message }}
                             </p>
                             <div class="pt-1 flex flex-wrap items-center gap-2">
-                              <button type="button" 
-                                (click)="confirmAnomaly.emit(stepStore.storeId)"
-                                class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold rounded-lg text-xs hover:bg-slate-50 cursor-pointer shadow-2xs">
-                                ✓ Confirmar como Correto
-                              </button>
-                              @if (stepStore.validationAlert.type === 'negative') {
+                              @if (canEdit && !stepStore.anomalyConfirmed) {
                                 <button type="button" 
-                                  (click)="markRollover.emit(stepStore.storeId)"
-                                  class="px-3 py-1 bg-indigo-600 text-white font-bold rounded-lg text-xs hover:bg-indigo-700 cursor-pointer shadow-2xs">
-                                  🔄 Virada de Relógio
+                                  (click)="confirmAnomaly.emit(stepStore.storeId)"
+                                  class="px-3 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold rounded-lg text-xs hover:bg-slate-50 cursor-pointer shadow-2xs">
+                                  ✓ Confirmar como Correto
                                 </button>
+                                @if (stepStore.validationAlert.type === 'negative') {
+                                  <button type="button" 
+                                    (click)="markRollover.emit(stepStore.storeId)"
+                                    class="px-3 py-1 bg-indigo-600 text-white font-bold rounded-lg text-xs hover:bg-indigo-700 cursor-pointer shadow-2xs">
+                                    🔄 Virada de Relógio
+                                  </button>
+                                }
+                              } @else if (stepStore.anomalyConfirmed) {
+                                <span class="text-xs font-bold text-emerald-700 dark:text-emerald-300">✓ Auditado e confirmado</span>
                               }
                             </div>
                           </div>
@@ -513,27 +525,33 @@ import {
                       <div class="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
                         <div class="flex items-center justify-between text-xs">
                           <span class="font-bold text-slate-600 dark:text-slate-300">Ocorrência de Campo:</span>
-                          <button (click)="openNoteEditor.emit({ storeId: stepStore.storeId, currentNote: stepStore.note })" class="text-teal-700 dark:text-teal-400 font-bold hover:underline cursor-pointer">
-                            {{ stepStore.note ? 'Editar Nota ✎' : '+ Escrever Nota' }}
-                          </button>
+                          @if (canEdit) {
+                            <button type="button" (click)="openNoteEditor.emit({ storeId: stepStore.storeId, currentNote: stepStore.note })" class="text-teal-700 dark:text-teal-400 font-bold hover:underline cursor-pointer">
+                              {{ stepStore.note ? 'Editar Nota ✎' : '+ Escrever Nota' }}
+                            </button>
+                          }
                         </div>
                         @if (stepStore.note) {
                           <div class="bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800 p-2.5 rounded-xl text-xs flex justify-between items-center shadow-2xs">
                             <span class="font-medium">📝 {{ stepStore.note }}</span>
-                            <button (click)="clearNote.emit(stepStore.storeId)" class="text-red-500 hover:text-red-700 font-bold ml-2 cursor-pointer p-1">✕</button>
+                            @if (canEdit) {
+                              <button type="button" (click)="clearNote.emit(stepStore.storeId)" class="text-red-500 hover:text-red-700 font-bold ml-2 cursor-pointer p-1">✕</button>
+                            }
                           </div>
-                        } @else {
+                        } @else if (canEdit) {
                           <div class="flex gap-1.5 flex-wrap">
-                            <button (click)="applyQuickTag.emit({ storeId: stepStore.storeId, tag: 'Porta Fechada' })" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 transition-all cursor-pointer font-medium active:scale-95 border border-slate-200 dark:border-slate-700">
+                            <button type="button" (click)="applyQuickTag.emit({ storeId: stepStore.storeId, tag: 'Porta Fechada' })" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 transition-all cursor-pointer font-medium active:scale-95 border border-slate-200 dark:border-slate-700">
                               🔒 Porta Fechada
                             </button>
-                            <button (click)="applyQuickTag.emit({ storeId: stepStore.storeId, tag: 'Visor Embaçado' })" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 transition-all cursor-pointer font-medium active:scale-95 border border-slate-200 dark:border-slate-700">
+                            <button type="button" (click)="applyQuickTag.emit({ storeId: stepStore.storeId, tag: 'Visor Embaçado' })" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 transition-all cursor-pointer font-medium active:scale-95 border border-slate-200 dark:border-slate-700">
                               👁️ Visor Embaçado
                             </button>
-                            <button (click)="applyQuickTag.emit({ storeId: stepStore.storeId, tag: 'Relógio Trocado' })" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 transition-all cursor-pointer font-medium active:scale-95 border border-slate-200 dark:border-slate-700">
+                            <button type="button" (click)="applyQuickTag.emit({ storeId: stepStore.storeId, tag: 'Relógio Trocado' })" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-300 transition-all cursor-pointer font-medium active:scale-95 border border-slate-200 dark:border-slate-700">
                               🔄 Relógio Trocado
                             </button>
                           </div>
+                        } @else {
+                          <p class="text-xs text-slate-400 italic">Sem ocorrência registrada.</p>
                         }
                       </div>
 
@@ -548,7 +566,7 @@ import {
                           </div>
                           @if (nextStepStore; as nxt) {
                             <span class="text-[11px] font-normal text-teal-100 opacity-90 mt-0.5">
-                              Próxima: #{{ nxt.routeOrder || (stepIndex + 2) }} {{ nxt.luc }} - {{ nxt.storeName }}
+                              Próxima: #{{ nxt.routeOrder || (safeStepIndex + 2) }} {{ nxt.luc }} - {{ nxt.storeName }}
                             </span>
                           } @else {
                             <span class="text-[11px] font-normal text-teal-100 opacity-90 mt-0.5">
@@ -560,7 +578,7 @@ import {
                         <div class="flex items-center gap-2">
                           <button type="button" 
                             (click)="prevStep.emit()" 
-                            [disabled]="stepIndex === 0"
+                            [disabled]="safeStepIndex === 0"
                             class="flex-1 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700 active:scale-95">
                             <span>◀ Anterior</span>
                           </button>
@@ -573,7 +591,7 @@ import {
 
                           <button type="button" 
                             (click)="nextStep.emit()" 
-                            [disabled]="stepIndex >= fieldTableData.length - 1"
+                            [disabled]="safeStepIndex >= fieldTableData.length - 1"
                             class="flex-1 py-3 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 disabled:opacity-30 text-slate-800 dark:text-slate-200 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-1 cursor-pointer border border-slate-300 dark:border-slate-600 active:scale-95">
                             <span>Pular ▶</span>
                           </button>
@@ -603,7 +621,13 @@ export class BillGuidedRouteComponent {
   @Input({ required: true }) stepReadCount = 0;
   @Input({ required: true }) stepProgressPercent = 0;
   @Input({ required: true }) canEdit = false;
+  @Input() canConfigure = false;
   @Input({ required: true }) isReadingOcr: string | null = null;
+
+  get safeStepIndex(): number {
+    if (this.fieldTableData.length === 0) return 0;
+    return Math.min(Math.max(0, this.stepIndex), this.fieldTableData.length - 1);
+  }
   @Input({ required: true }) isCapturingPhoto: string | null = null;
   @Input({ required: true }) ocrCurrentModelLabel = '';
   @Input({ required: true }) ocrFeedback: Record<string, OcrFeedbackItem> = {};

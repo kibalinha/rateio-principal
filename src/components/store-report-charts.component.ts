@@ -89,6 +89,7 @@ export class StoreReportChartsComponent {
   @ViewChild('costChartContainer') costChartRef?: ElementRef<HTMLDivElement>;
 
   private viewReady = signal(false);
+  private renderTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     afterNextRender(() => {
@@ -99,7 +100,14 @@ export class StoreReportChartsComponent {
       }
     });
 
-    effect(() => {
+    this.destroyRef.onDestroy(() => {
+      if (this.renderTimer) {
+        clearTimeout(this.renderTimer);
+        this.renderTimer = null;
+      }
+    });
+
+    effect((onCleanup) => {
       const ready = this.viewReady();
       if (!ready) return;
 
@@ -109,10 +117,21 @@ export class StoreReportChartsComponent {
       this.isDarkMode();
 
       untracked(() => {
-        setTimeout(() => {
+        if (this.renderTimer) {
+          clearTimeout(this.renderTimer);
+        }
+        this.renderTimer = setTimeout(() => {
+          this.renderTimer = null;
           this.renderConsumptionChart();
           this.renderCostChart();
         }, 50);
+      });
+
+      onCleanup(() => {
+        if (this.renderTimer) {
+          clearTimeout(this.renderTimer);
+          this.renderTimer = null;
+        }
       });
     });
   }

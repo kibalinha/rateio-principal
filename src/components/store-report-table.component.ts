@@ -147,7 +147,7 @@ import { MeterPhotoRecord, MonthlyChartItem } from '../models';
                     <div class="flex items-center justify-end gap-2">
                       <span class="text-xs text-slate-500 dark:text-slate-400 font-medium">{{ item.pctBill | number:'1.1-1' }}%</span>
                       <div class="w-14 bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                        <div class="h-1.5 rounded-full" [class]="utilityColorBg" [style.width.%]="item.pctBill"></div>
+                        <div class="h-1.5 rounded-full" [class]="utilityColorBg" [style.width.%]="item.pctBill > 100 ? 100 : (item.pctBill < 0 ? 0 : item.pctBill)"></div>
                       </div>
                     </div>
                   </td>

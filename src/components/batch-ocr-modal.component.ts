@@ -7,7 +7,7 @@ import { CommonModule } from '@angular/common';
   imports: [CommonModule],
   template: `
     @if (isOpen || isRunning) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-fade-in" role="dialog" aria-modal="true">
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
           
           <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -26,7 +26,7 @@ import { CommonModule } from '@angular/common';
               </div>
             </div>
             @if (!isRunning) {
-              <button (click)="onClose()" class="text-slate-400 hover:text-slate-600 text-lg p-1 cursor-pointer">✕</button>
+              <button type="button" (click)="onClose()" aria-label="Fechar" class="text-slate-400 hover:text-slate-600 text-lg p-1 cursor-pointer">✕</button>
             }
           </div>
 
@@ -111,7 +111,8 @@ import { CommonModule } from '@angular/common';
                 <button 
                   type="button" 
                   (click)="onExecute(false)" 
-                  class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer">
+                  [disabled]="pendingCount === 0"
+                  class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer">
                   ⚡ Processar Pendentes ({{ pendingCount }})
                 </button>
               </div>

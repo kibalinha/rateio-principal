@@ -20,7 +20,7 @@ type Period = '30d' | 'all';
               <h3 class="text-base font-bold text-slate-900 dark:text-white">📊 Qualidade do OCR</h3>
               <p class="text-xs text-slate-500 dark:text-slate-400">Baseado nas conferências dos técnicos neste aparelho</p>
             </div>
-            <button type="button" (click)="close.emit()" class="text-slate-400 hover:text-slate-700 dark:hover:text-white text-lg p-1 cursor-pointer">✕</button>
+            <button type="button" (click)="close.emit()" aria-label="Fechar" class="text-slate-400 hover:text-slate-700 dark:hover:text-white text-lg p-1 cursor-pointer">✕</button>
           </div>
 
           <div class="p-4 overflow-y-auto space-y-5 text-sm">
@@ -177,7 +177,11 @@ export class OcrQualityPanelComponent {
   isSyncing = this.feedback.isSyncingCloud;
 
   async syncCloud() {
-    await this.feedback.syncFromCloud();
+    try {
+      await this.feedback.syncFromCloud();
+    } catch (err) {
+      console.error('Erro ao sincronizar feedback de OCR:', err);
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import { Component, signal, computed, inject, ViewChild, ElementRef } from '@angular/core';
+import { Component, DestroyRef, signal, computed, inject, ViewChild, ElementRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { DashboardComponent } from './components/dashboard.component';
 import { StoreManagerComponent } from './components/store-manager.component';
@@ -28,7 +28,7 @@ import { UserRole, AppView, AppView as View } from './models';
         <span class="text-teal-400 font-bold">ℹ️</span>
         <span class="font-medium text-slate-200">{{ indexedDb.syncMessage() }}</span>
       </div>
-      <button (click)="indexedDb.syncMessage.set(null)" class="text-slate-400 hover:text-white p-1 rounded font-bold cursor-pointer" title="Fechar">✕</button>
+      <button type="button" (click)="indexedDb.syncMessage.set(null)" aria-label="Fechar aviso" class="text-slate-400 hover:text-white p-1 rounded font-bold cursor-pointer" title="Fechar">✕</button>
     </div>
   }
 
@@ -93,7 +93,7 @@ import { UserRole, AppView, AppView as View } from './models';
         <span class="text-[11px]">{{ authService.currentUserRole() }}</span>
       </div>
 
-      <button (click)="toggleMobileMenu()" class="p-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 focus:outline-none transition-colors" title="Abrir menu">
+      <button type="button" (click)="toggleMobileMenu()" aria-label="Abrir menu" class="p-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 focus:outline-none transition-colors" title="Abrir menu">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           @if (isMobileMenuOpen()) {
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -121,8 +121,9 @@ import { UserRole, AppView, AppView as View } from './models';
 
     <!-- Role Switcher -->
     <div class="px-4 py-3 bg-slate-800 border-b border-slate-700 mt-14 md:mt-0">
-      <label class="text-[10px] uppercase font-bold text-slate-500 mb-1 block">Modo de Acesso</label>
+      <label for="role-switcher-select" class="text-[10px] uppercase font-bold text-slate-500 mb-1 block">Modo de Acesso</label>
       <select 
+        id="role-switcher-select"
         [ngModel]="authService.currentUserRole()" 
         (ngModelChange)="onRoleChange($event)"
         class="w-full bg-slate-900 border border-slate-600 text-white text-xs rounded p-2 focus:ring-1 focus:ring-accent outline-none">
@@ -133,7 +134,7 @@ import { UserRole, AppView, AppView as View } from './models';
     </div>
 
     <nav class="flex-1 p-4 space-y-2 overflow-y-auto">
-      <button (click)="setView('dashboard')" 
+      <button type="button" (click)="setView('dashboard')" 
         [class]="currentView() === 'dashboard' ? 'bg-accent text-white shadow-lg shadow-accent/20' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
         class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 group">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 opacity-70 group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -142,7 +143,7 @@ import { UserRole, AppView, AppView as View } from './models';
         <span class="font-medium">Dashboard</span>
       </button>
 
-      <button (click)="setView('report')" 
+      <button type="button" (click)="setView('report')" 
         [class]="currentView() === 'report' ? 'bg-accent text-white shadow-lg shadow-accent/20' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
         class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 group">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 opacity-70 group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -151,7 +152,7 @@ import { UserRole, AppView, AppView as View } from './models';
         <span class="font-medium">Relatório por Loja</span>
       </button>
 
-      <button (click)="setView('calculator')" 
+      <button type="button" (click)="setView('calculator')" 
         [class]="currentView() === 'calculator' ? 'bg-accent text-white shadow-lg shadow-accent/20' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
         class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 group">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 opacity-70 group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -162,7 +163,7 @@ import { UserRole, AppView, AppView as View } from './models';
 
       <!-- Store Manager hidden for Techs -->
       @if (!authService.isTech()) {
-        <button (click)="setView('stores')" 
+        <button type="button" (click)="setView('stores')" 
           [class]="currentView() === 'stores' ? 'bg-accent text-white shadow-lg shadow-accent/20' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
           class="w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 group">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 opacity-70 group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -174,7 +175,7 @@ import { UserRole, AppView, AppView as View } from './models';
 
       <!-- PWA Install Button in Sidebar -->
       @if (!pwaService.isInstalled()) {
-        <button (click)="pwaService.openInstallPrompt()" 
+        <button type="button" (click)="pwaService.openInstallPrompt()" 
           class="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-teal-500/20 text-teal-300 hover:bg-teal-500/30 transition-all duration-200 border border-teal-500/30 mt-4 cursor-pointer shadow-xs">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -258,7 +259,7 @@ import { UserRole, AppView, AppView as View } from './models';
 
   <!-- PASSWORD MODAL -->
   @if (showPasswordModal()) {
-    <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div class="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" (keydown.escape)="cancelPassword()">
        <!-- Backdrop -->
        <div class="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" (click)="cancelPassword()"></div>
        
@@ -274,6 +275,7 @@ import { UserRole, AppView, AppView as View } from './models';
            
            <input 
               type="password" 
+              aria-label="Senha de administrador"
               [ngModel]="passwordAttempt()" 
               (ngModelChange)="passwordAttempt.set($event)"
               (keyup.enter)="confirmPassword()"
@@ -291,10 +293,10 @@ import { UserRole, AppView, AppView as View } from './models';
            }
 
            <div class="flex gap-2">
-              <button (click)="cancelPassword()" class="flex-1 py-2 text-slate-600 dark:text-slate-300 font-bold text-sm bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer">
+              <button type="button" (click)="cancelPassword()" class="flex-1 py-2 text-slate-600 dark:text-slate-300 font-bold text-sm bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer">
                  Cancelar
               </button>
-              <button (click)="confirmPassword()" class="flex-1 py-2 text-white font-bold text-sm bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 rounded-lg transition-colors cursor-pointer">
+              <button type="button" (click)="confirmPassword()" class="flex-1 py-2 text-white font-bold text-sm bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 rounded-lg transition-colors cursor-pointer">
                  Entrar
               </button>
            </div>
@@ -426,7 +428,7 @@ import { UserRole, AppView, AppView as View } from './models';
            (click)="$event.stopPropagation(); $event.preventDefault()"></div>
     }
 
-    <button 
+    <button type="button"
       (click)="setView('calculator')"
       [class]="currentView() === 'calculator' ? 'text-teal-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
       class="flex flex-col items-center justify-center flex-1 py-1 px-1 transition-all relative">
@@ -444,7 +446,7 @@ import { UserRole, AppView, AppView as View } from './models';
       <span class="text-[10px] mt-1 font-medium">Leituras</span>
     </button>
 
-    <button 
+    <button type="button"
       (click)="setView('dashboard')"
       [class]="currentView() === 'dashboard' ? 'text-teal-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
       class="flex flex-col items-center justify-center flex-1 py-1 px-1 transition-all">
@@ -454,7 +456,7 @@ import { UserRole, AppView, AppView as View } from './models';
       <span class="text-[10px] mt-1 font-medium">Dashboard</span>
     </button>
 
-    <button 
+    <button type="button"
       (click)="setView('report')"
       [class]="currentView() === 'report' ? 'text-teal-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
       class="flex flex-col items-center justify-center flex-1 py-1 px-1 transition-all">
@@ -465,7 +467,7 @@ import { UserRole, AppView, AppView as View } from './models';
     </button>
 
     @if (!authService.isTech()) {
-      <button 
+      <button type="button"
         (click)="setView('stores')"
         [class]="currentView() === 'stores' ? 'text-teal-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
         class="flex flex-col items-center justify-center flex-1 py-1 px-1 transition-all">
@@ -475,7 +477,7 @@ import { UserRole, AppView, AppView as View } from './models';
         <span class="text-[10px] mt-1 font-medium">Lojas</span>
       </button>
     } @else {
-      <button 
+      <button type="button"
         (click)="toggleMobileMenu()"
         class="flex flex-col items-center justify-center flex-1 py-1 px-1 text-slate-400 hover:text-slate-200 transition-all">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -578,6 +580,7 @@ export class AppComponent {
   storeService = inject(StoreService);
   historyService = inject(HistoryService);
   pwaService = inject(PwaService);
+  private destroyRef = inject(DestroyRef);
 
   currentView = computed(() => this.navService.currentView());
   
@@ -596,11 +599,13 @@ export class AppComponent {
   @ViewChild('mainScroll') mainScroll?: ElementRef<HTMLElement>;
   private touchStartY = 0;
   private isPulling = false;
+  private syncResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private roleRevertTimer: ReturnType<typeof setTimeout> | null = null;
   pullDistance = signal<number>(0);
   isRefreshing = signal<boolean>(false);
 
   onTouchStart(event: TouchEvent) {
-    if (this.isRefreshing()) return;
+    if (this.isRefreshing() || !event.touches || event.touches.length === 0) return;
     const scrollTop = this.mainScroll?.nativeElement?.scrollTop ?? 0;
     if (scrollTop <= 2) {
       this.touchStartY = event.touches[0].clientY;
@@ -611,7 +616,7 @@ export class AppComponent {
   }
 
   onTouchMove(event: TouchEvent) {
-    if (!this.isPulling || this.isRefreshing()) return;
+    if (!this.isPulling || this.isRefreshing() || !event.touches || event.touches.length === 0) return;
     const currentY = event.touches[0].clientY;
     const deltaY = currentY - this.touchStartY;
 
@@ -663,7 +668,9 @@ export class AppComponent {
     } catch {
       this.indexedDb.showToast('⚠️ Erro ao sincronizar. Verifique a internet.');
     } finally {
-      setTimeout(() => {
+      if (this.syncResetTimer) clearTimeout(this.syncResetTimer);
+      this.syncResetTimer = setTimeout(() => {
+        this.syncResetTimer = null;
         this.isRefreshing.set(false);
         this.pullDistance.set(0);
       }, 500);
@@ -673,6 +680,17 @@ export class AppComponent {
   constructor() {
     // Sync local tracker with initial state
     this.previousRole = this.authService.currentUserRole();
+
+    this.destroyRef.onDestroy(() => {
+      if (this.syncResetTimer) {
+        clearTimeout(this.syncResetTimer);
+        this.syncResetTimer = null;
+      }
+      if (this.roleRevertTimer) {
+        clearTimeout(this.roleRevertTimer);
+        this.roleRevertTimer = null;
+      }
+    });
   }
 
   setView(view: View) {
@@ -735,7 +753,9 @@ export class AppComponent {
     // O hack do setTimeout é necessário porque o evento change já ocorreu no DOM
     const prev = this.previousRole;
     this.authService.setRole('VIS'); // Muda para um temporário para forçar refresh se prev for igual
-    setTimeout(() => {
+    if (this.roleRevertTimer) clearTimeout(this.roleRevertTimer);
+    this.roleRevertTimer = setTimeout(() => {
+        this.roleRevertTimer = null;
         this.authService.setRole(prev);
     }, 0);
   }
