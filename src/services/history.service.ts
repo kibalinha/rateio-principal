@@ -1,4 +1,4 @@
-import { Injectable, inject, signal, computed } from '@angular/core';
+import { Injectable, OnDestroy, inject, signal, computed } from '@angular/core';
 import { IndexedDbService } from './indexed-db.service';
 import { SupabaseService } from './supabase.service';
 
@@ -93,8 +93,10 @@ export function mergeBillData(
 ): { merged: BillData; shouldSyncRemote: boolean } {
   const localVersion = local.version || 0;
   const remoteVersion = remote.version || 0;
-  const localTime = local.lastModifiedMs || (local.lastUpdated ? new Date(local.lastUpdated).getTime() : 0);
-  const remoteTime = remote.lastModifiedMs || (remote.lastUpdated ? new Date(remote.lastUpdated).getTime() : 0);
+  const rawLocalTime = local.lastModifiedMs || (local.lastUpdated ? new Date(local.lastUpdated).getTime() : 0);
+  const rawRemoteTime = remote.lastModifiedMs || (remote.lastUpdated ? new Date(remote.lastUpdated).getTime() : 0);
+  const localTime = Number.isFinite(rawLocalTime) ? rawLocalTime : 0;
+  const remoteTime = Number.isFinite(rawRemoteTime) ? rawRemoteTime : 0;
 
   // Resolução de Conflitos OCC (Optimistic Concurrency Control):
   // 1. Se a versão local é maior, a alteração foi realizada neste dispositivo e ainda não sincronizou completamente com a nuvem.
@@ -129,9 +131,15 @@ type LegacyStoreReading = StoreReading & {
 @Injectable({
   providedIn: 'root'
 })
-export class HistoryService {
+export class HistoryService implements OnDestroy {
   private readonly STORAGE_KEY = 'shop_rateio_history';
   private readonly CLEAN_SLATE_KEY = 'shop_rateio_clean_slate_20261120_v1';
+  private unsubscribeBillsRealtime: (() => void) | null = null;
+  private refreshInFlightPromise: Promise<void> | null = null;
+  private refreshQueued = false;
+  private readonly onOnlineHandler = () => {
+    this.refreshBillsFromSupabase().catch(() => {});
+  };
   readonly indexedDb: IndexedDbService = (() => {
     try {
       return inject(IndexedDbService);
@@ -181,18 +189,44 @@ export class HistoryService {
   }
 
   private setupRealtimeSync() {
-    this.supabase.subscribeToBills(async () => {
+    this.unsubscribeBillsRealtime?.();
+    const unsub = this.supabase.subscribeToBills(async () => {
       await this.refreshBillsFromSupabase();
     });
+    this.unsubscribeBillsRealtime = typeof unsub === 'function' ? unsub : null;
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', () => {
-        this.refreshBillsFromSupabase().catch(() => {});
-      });
+      window.addEventListener('online', this.onOnlineHandler);
     }
   }
 
-  async refreshBillsFromSupabase() {
+  ngOnDestroy(): void {
+    try {
+      this.unsubscribeBillsRealtime?.();
+    } catch {}
+    this.unsubscribeBillsRealtime = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnlineHandler);
+    }
+  }
+
+  async refreshBillsFromSupabase(): Promise<void> {
+    if (this.refreshInFlightPromise) {
+      this.refreshQueued = true;
+      return this.refreshInFlightPromise;
+    }
+
+    this.refreshInFlightPromise = this.executeRefreshBillsFromSupabase().finally(() => {
+      this.refreshInFlightPromise = null;
+      if (this.refreshQueued) {
+        this.refreshQueued = false;
+        void this.refreshBillsFromSupabase();
+      }
+    });
+    return this.refreshInFlightPromise;
+  }
+
+  private async executeRefreshBillsFromSupabase(): Promise<void> {
     try {
       const remoteBills = await this.supabase.fetchAllBills();
       if (remoteBills !== null) {
@@ -245,7 +279,11 @@ export class HistoryService {
 
         this.billsSignal.set(merged);
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(this.STORAGE_KEY, JSON.stringify(merged));
+          try {
+            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(merged));
+          } catch (quotaErr) {
+            console.warn('LocalStorage quota excedida ao espelhar faturas:', quotaErr);
+          }
         }
       }
     } catch (err) {
@@ -348,15 +386,20 @@ export class HistoryService {
     const { _pendingSync: _omitPending, ...cloudPayload } = updated;
     this.supabase.syncBill(type, month, cloudPayload as BillData).then(success => {
       if (success) {
-        updated._pendingSync = false;
-        const current = this.billsSignal()[key] as SyncAwareBillData | undefined;
-        if (current && current.version === updated.version) {
-          current._pendingSync = false;
-          if (typeof localStorage !== 'undefined') {
-            try {
-              localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.billsSignal()));
-            } catch {}
-          }
+        let updatedSignal = false;
+        this.billsSignal.update(curr => {
+          const current = curr[key] as SyncAwareBillData | undefined;
+          if (!current || current.version !== updated.version) return curr;
+          updatedSignal = true;
+          return {
+            ...curr,
+            [key]: { ...current, _pendingSync: false }
+          };
+        });
+        if (updatedSignal && typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.billsSignal()));
+          } catch {}
         }
       }
     }).catch(err => {
@@ -527,10 +570,11 @@ export class HistoryService {
           : null;
 
       const bill = allData[listKey];
-      if (!bill || !bill.readings) continue;
+      if (!bill || !bill.readings || typeof bill.readings !== 'object') continue;
 
       // Tarifa unitária do mês histórico para cálculo do custo caso não esteja gravado diretamente
-      const totalBill = (bill.costItems || []).reduce((acc: number, item) => acc + parsePtBrNumber(item?.value), 0);
+      const costItems = Array.isArray(bill.costItems) ? bill.costItems : [];
+      const totalBill = costItems.reduce((acc: number, item) => acc + parsePtBrNumber(item?.value), 0);
       let totalConsumption = 0;
       if (type === 'luz') {
         const c = bill.consumptionInput || {};

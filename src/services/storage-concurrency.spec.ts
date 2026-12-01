@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BillData, StorageQuotaInfo } from '../models';
 import { HistoryService, mergeBillData } from './history.service';
+import { SupabaseService } from './supabase.service';
+import { StoreService } from './store.service';
+import fs from 'node:fs';
+import vm from 'node:vm';
 
 describe('Storage Quota & Optimistic Concurrency Control (Passo D)', () => {
   describe('Storage Quota Monitoring & Formatting', () => {
@@ -384,6 +388,239 @@ describe('Storage Quota & Optimistic Concurrency Control (Passo D)', () => {
       expect(service.getBill('agua', '2026-11')).toBeNull();
       expect(deleteIdbBillMock).toHaveBeenCalledWith('agua', '2026-11');
       expect(deleteSupaBillMock).toHaveBeenCalledWith('agua', '2026-11');
+    });
+
+    it('refreshBillsFromSupabase deve tolerar QuotaExceededError no localStorage e coalescer chamadas concorrentes', async () => {
+      (globalThis as any).localStorage = {
+        getItem: () => null,
+        setItem: () => {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+        removeItem: () => {},
+        clear: () => {},
+        length: 0,
+        key: () => null
+      };
+
+      const fetchAllBillsMock = vi.fn().mockResolvedValue({
+        'luz_2026-11': {
+          costItems: [],
+          consumptionInput: { bss1: 100, bss2: 0, bss3: 0, bss4: 0 },
+          acInput: 0,
+          lastUpdated: '2026-11-18T10:00:00.000Z',
+          version: 2,
+          readings: {}
+        }
+      });
+
+      const service = new HistoryService();
+      (service as any).indexedDb = { clientSessionId: 'dev-a', saveBill: vi.fn().mockResolvedValue(undefined) };
+      (service as any).supabase = {
+        subscribeToBills: vi.fn(),
+        fetchAllBills: fetchAllBillsMock,
+        syncBill: vi.fn().mockResolvedValue(true)
+      };
+
+      await Promise.all([
+        service.refreshBillsFromSupabase(),
+        service.refreshBillsFromSupabase()
+      ]);
+
+      expect(service.getBill('luz', '2026-11')).not.toBeNull();
+      expect(fetchAllBillsMock).toHaveBeenCalled();
+    });
+  });
+
+  describe('SupabaseService - Segurança de Sync e Erros', () => {
+    it('fetchMeterPhotos deve retornar null em erro e deleteMeterPhoto deve retornar false quando DB falhar', async () => {
+      const svc = Object.create(SupabaseService.prototype) as SupabaseService;
+      (svc as any).isTableReady = { set: vi.fn() };
+      (svc as any).addLog = vi.fn();
+      (svc as any).getClient = () => ({
+        from: (table: string) => {
+          if (table === 'meter_photos') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    range: async () => ({ data: null, error: { message: 'timeout', code: '500' } })
+                  })
+                })
+              }),
+              delete: () => ({
+                eq: async () => ({ error: { message: 'RLS error', code: '42501' } })
+              })
+            };
+          }
+          return {};
+        }
+      });
+
+      const photos = await svc.fetchMeterPhotos('luz', '2026-11');
+      expect(photos).toBeNull();
+
+      const deleted = await svc.deleteMeterPhoto('luz', '2026-11', 'store-1');
+      expect(deleted).toBe(false);
+    });
+
+    it('syncOcrFeedback não deve sobrescrever feedbacks existentes se a leitura inicial falhar', async () => {
+      const upsertMock = vi.fn().mockResolvedValue({ error: null });
+      const svc = Object.create(SupabaseService.prototype) as SupabaseService;
+      (svc as any).addLog = vi.fn();
+      (svc as any).getClient = () => ({
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: { message: 'network error' } })
+            })
+          }),
+          upsert: upsertMock
+        })
+      });
+
+      const ok = await svc.syncOcrFeedback({
+        id: 'fb-1',
+        storeId: 's1',
+        storeName: 'Loja 1',
+        utilityType: 'luz',
+        month: '2026-11',
+        ocrValue: 100,
+        finalValue: 100,
+        wasCorrected: false,
+        confidence: 'high',
+        provider: 'qwen',
+        modelName: 'Qwen',
+        confirmedAt: '2026-11-18T10:00:00.000Z'
+      });
+
+      expect(ok).toBe(false);
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('StoreService - QuotaExceededError e Consistência Offline de Listas Mensais', () => {
+    it('deve tolerar QuotaExceededError ao sincronizar lojas e preservar listas mensais pendentes offline', async () => {
+      (globalThis as any).localStorage = {
+        getItem: () => null,
+        setItem: () => {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+        removeItem: () => {},
+        clear: () => {},
+        length: 0,
+        key: () => null
+      };
+
+      const syncMonthlyMock = vi.fn()
+        .mockResolvedValueOnce(false) // Falha offline ao salvar lista local
+        .mockResolvedValueOnce(true); // Sucesso ao reenviar durante refresh
+
+      const storeSvc = new StoreService();
+      (storeSvc as any).indexedDb = {
+        saveStores: vi.fn().mockResolvedValue(undefined),
+        saveMonthlyStoreLists: vi.fn().mockResolvedValue(undefined)
+      };
+      (storeSvc as any).supabase = {
+        syncStores: vi.fn().mockResolvedValue(true),
+        fetchStores: vi.fn().mockResolvedValue([
+          { id: 's1', luc: 'L-101', name: 'Loja 1', active: true, usesLuz: true, usesAgua: false, usesGas: false }
+        ]),
+        fetchHiddenFromTech: vi.fn().mockResolvedValue(null),
+        syncMonthlyStoreLists: syncMonthlyMock,
+        fetchMonthlyStoreLists: vi.fn().mockResolvedValue({ 'luz_2026-10': ['s1'] })
+      };
+
+      storeSvc.setMonthlyStoreList('luz', '2026-11', ['s1']);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await storeSvc.refreshStoresFromSupabase();
+
+      // Lista local pendente ('luz_2026-11') NÃO deve ser sobrescrita pela nuvem desatualizada
+      expect(storeSvc.monthlyStoreLists()['luz_2026-11']).toEqual(['s1']);
+      expect(syncMonthlyMock).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('Service Worker (sw.js) - Bypass de API, Supabase e POST', () => {
+    it('nunca intercepta /api/*, Supabase REST/Auth/Realtime/Storage ou métodos POST', () => {
+      const swSource = fs.readFileSync('sw.js', 'utf8');
+      const listeners: Record<string, Function> = {};
+      const context: any = {
+        self: {
+          addEventListener: (name: string, fn: Function) => { listeners[name] = fn; },
+          skipWaiting: () => {},
+          clients: { claim: async () => {} }
+        },
+        caches: {
+          open: async () => ({ add: async () => {}, put: async () => {} }),
+          keys: async () => [],
+          delete: async () => true,
+          match: async () => undefined
+        },
+        fetch: vi.fn().mockResolvedValue(new Response('ok', { status: 200 })),
+        Response,
+        URL,
+        console
+      };
+      context.self.self = context.self;
+      vm.runInNewContext(swSource, context);
+
+      const checkBypass = (urlStr: string, method = 'GET') => {
+        const respondWith = vi.fn();
+        listeners['fetch']({
+          request: { url: urlStr, method, mode: 'cors', destination: '', cache: 'default' },
+          respondWith
+        });
+        return !respondWith.mock.calls.length;
+      };
+
+      expect(checkBypass('https://app.vercel.app/api/ai', 'POST')).toBe(true);
+      expect(checkBypass('https://app.vercel.app/api/health', 'GET')).toBe(true);
+      expect(checkBypass('https://xyz.supabase.co/rest/v1/stores', 'GET')).toBe(true);
+      expect(checkBypass('https://xyz.supabase.co/auth/v1/token', 'POST')).toBe(true);
+      expect(checkBypass('https://custom.domain/realtime/v1/websocket', 'GET')).toBe(true);
+      expect(checkBypass('https://app.vercel.app/sw.js', 'GET')).toBe(true);
+      expect(checkBypass('https://app.vercel.app/index.html', 'GET')).toBe(false);
+    });
+
+    it('retorna Response 503 válido em navegação offline quando não há entrada em cache', async () => {
+      const swSource = fs.readFileSync('sw.js', 'utf8');
+      const listeners: Record<string, Function> = {};
+      const context: any = {
+        self: {
+          addEventListener: (name: string, fn: Function) => { listeners[name] = fn; },
+          skipWaiting: () => {},
+          clients: { claim: async () => {} }
+        },
+        caches: {
+          open: async () => ({ add: async () => {}, put: async () => {} }),
+          keys: async () => [],
+          delete: async () => true,
+          match: async () => undefined
+        },
+        fetch: vi.fn().mockRejectedValue(new Error('Offline')),
+        Response,
+        URL,
+        console
+      };
+      context.self.self = context.self;
+      vm.runInNewContext(swSource, context);
+
+      const respondWith = vi.fn();
+      listeners['fetch']({
+        request: { url: 'https://app.vercel.app/', method: 'GET', mode: 'navigate', destination: 'document', cache: 'default' },
+        respondWith
+      });
+
+      expect(respondWith).toHaveBeenCalledTimes(1);
+      const res: Response = await respondWith.mock.calls[0][0];
+      expect(res).toBeInstanceOf(Response);
+      expect(res.status).toBe(503);
     });
   });
 });

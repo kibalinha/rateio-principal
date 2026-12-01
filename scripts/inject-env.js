@@ -1,5 +1,28 @@
 import fs from 'fs';
 
+function isServiceRoleKey(key) {
+  if (!key || typeof key !== 'string') return false;
+  const trimmed = key.trim();
+  if (trimmed.toLowerCase().includes('service_role')) return true;
+  if (trimmed.startsWith('eyJ') && trimmed.includes('.')) {
+    try {
+      const parts = trimmed.split('.');
+      if (parts.length >= 2) {
+        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+        const decoded = Buffer.from(padded, 'base64').toString('utf8');
+        const payload = JSON.parse(decoded);
+        if (payload?.role === 'service_role' || decoded.includes('service_role')) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignora tokens malformados fora do formato JWT padrão
+    }
+  }
+  return false;
+}
+
 // Injeta variáveis de ambiente da Vercel no index.html antes do build
 const indexPath = 'index.html';
 if (fs.existsSync(indexPath)) {
@@ -8,7 +31,7 @@ if (fs.existsSync(indexPath)) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || '';
 
-  if (supabaseKey && supabaseKey.toLowerCase().includes('service_role')) {
+  if (isServiceRoleKey(supabaseKey)) {
     console.error('ERRO FATAL DE SEGURANÇA: Tentativa de injetar chave "service_role" no frontend! Abortando build.');
     process.exit(1);
   }
@@ -19,6 +42,10 @@ if (fs.existsSync(indexPath)) {
       /window\.process\.env\.SUPABASE_URL\s*=\s*window\.process\.env\.SUPABASE_URL\s*\|\|\s*['"][^'"]*['"];/,
       () => `window.process.env.SUPABASE_URL = window.process.env.SUPABASE_URL || ${safeUrl};`
     );
+    html = html.replace(
+      /window\.process\.env\.NEXT_PUBLIC_SUPABASE_URL\s*=\s*window\.process\.env\.NEXT_PUBLIC_SUPABASE_URL\s*\|\|\s*['"][^'"]*['"];/,
+      () => `window.process.env.NEXT_PUBLIC_SUPABASE_URL = window.process.env.NEXT_PUBLIC_SUPABASE_URL || ${safeUrl};`
+    );
   }
 
   if (supabaseKey) {
@@ -26,6 +53,10 @@ if (fs.existsSync(indexPath)) {
     html = html.replace(
       /window\.process\.env\.SUPABASE_PUBLISHABLE_KEY\s*=\s*window\.process\.env\.SUPABASE_PUBLISHABLE_KEY\s*\|\|\s*['"][^'"]*['"];/,
       () => `window.process.env.SUPABASE_PUBLISHABLE_KEY = window.process.env.SUPABASE_PUBLISHABLE_KEY || ${safeKey};`
+    );
+    html = html.replace(
+      /window\.process\.env\.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY\s*=\s*window\.process\.env\.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY\s*\|\|\s*['"][^'"]*['"];/,
+      () => `window.process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = window.process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || ${safeKey};`
     );
   }
 

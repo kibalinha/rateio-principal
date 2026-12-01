@@ -1,4 +1,4 @@
-import { Injectable, signal, computed, inject } from '@angular/core';
+import { Injectable, OnDestroy, signal, computed, inject } from '@angular/core';
 import { SupabaseService } from './supabase.service';
 
 import { UserRole } from '../models';
@@ -8,7 +8,7 @@ export type { UserRole };
 @Injectable({
   providedIn: 'root'
 })
-export class AuthService {
+export class AuthService implements OnDestroy {
   private supabase: SupabaseService = (() => {
     try {
       return inject(SupabaseService);
@@ -16,6 +16,9 @@ export class AuthService {
       return {} as any;
     }
   })();
+
+  private authSubscription: { unsubscribe: () => void } | null = null;
+  private authStateChangedSeen = false;
 
   private readonly MAX_FAILED_ADMIN_ATTEMPTS = 5;
   private readonly ADMIN_LOCKOUT_MS = 5 * 60 * 1000;
@@ -53,46 +56,87 @@ export class AuthService {
     this.initAuthListener();
   }
 
+  private isAllowedAdminUser(u: any): boolean {
+    if (!u) return false;
+    if (u.app_metadata?.role === 'ADM' || u.app_metadata?.role === 'admin') {
+      return true;
+    }
+    const email = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
+    if (!email) return false;
+    if (email === 'herrypotterluizfelipe95@gmail.com') return true;
+
+    if (typeof window !== 'undefined') {
+      const rawAllowed = (window as any).__env?.ADMIN_EMAILS;
+      if (typeof rawAllowed === 'string' && rawAllowed.trim().length > 0) {
+        const allowlist = rawAllowed
+          .split(',')
+          .map((e: string) => e.trim().toLowerCase())
+          .filter(Boolean);
+        return allowlist.includes(email);
+      }
+    }
+    return false;
+  }
+
   private initAuthListener() {
     if (typeof this.supabase?.getClient !== 'function') return;
     try {
       const client = this.supabase.getClient();
+      if (!client?.auth) return;
+
+      const subResult = client.auth.onAuthStateChange((event, session) => {
+        this.authStateChangedSeen = true;
+        const u = session?.user || null;
+        this.user.set(u);
+        if (event === 'SIGNED_IN' && this.isAllowedAdminUser(u)) {
+          this.setRole('ADM');
+        } else if (event === 'SIGNED_OUT') {
+          this.setRole('TEC');
+        }
+      });
+      this.authSubscription = subResult?.data?.subscription ?? null;
+
       client.auth.getSession().then(({ data: { session } }) => {
-        if (session?.user) {
+        if (!this.authStateChangedSeen && session?.user) {
           this.user.set(session.user);
         }
       }).catch(() => { });
-
-      client.auth.onAuthStateChange((event, session) => {
-        const u = session?.user || null;
-        this.user.set(u);
-        if (event === 'SIGNED_IN' && u && (u.email === 'herrypotterluizfelipe95@gmail.com' || u.email?.includes('admin'))) {
-          this.setRole('ADM');
-        }
-      });
     } catch (err) {
       console.warn('Erro ao inicializar listener de autenticação:', err);
     }
   }
 
+  ngOnDestroy(): void {
+    try {
+      this.authSubscription?.unsubscribe();
+    } catch {}
+    this.authSubscription = null;
+  }
+
   async loginWithGoogle(): Promise<void> {
+    this.isAuthLoading.set(true);
     try {
       const client = this.supabase.getClient();
       await client.auth.signInWithOAuth({ provider: 'google' });
     } catch (error: any) {
       console.error('Erro no login com Google:', error);
       throw error;
+    } finally {
+      this.isAuthLoading.set(false);
     }
   }
 
   async logout(): Promise<void> {
+    this.isAuthLoading.set(true);
     try {
       const client = this.supabase.getClient();
       await client.auth.signOut();
-      this.user.set(null);
-      this.setRole('TEC');
     } catch (error) {
       console.error('Erro ao sair:', error);
+    } finally {
+      this.user.set(null);
+      this.setRole('TEC');
+      this.isAuthLoading.set(false);
     }
   }
 
@@ -134,7 +178,7 @@ export class AuthService {
       return false;
     }
 
-    const isValid = password === this.getAdminPassword();
+    const isValid = typeof password === 'string' && password === this.getAdminPassword();
     if (isValid) {
       this.failedAdminAttempts = 0;
       this.adminLockedUntilMs = 0;

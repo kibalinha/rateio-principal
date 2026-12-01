@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import handler from '../../api/ai.js';
 
 function createMockRes() {
@@ -82,5 +82,125 @@ describe('API Proxy /api/ai', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.body?.error).toBe('Provedor inválido');
+  });
+
+  it('rejeita payload multi-byte UTF-8 acima de 4MB mesmo quando string.length <= 4MB (413)', async () => {
+    // 1.5M caracteres de 3 bytes UTF-8 ('€') => .length ~ 1.5M, Buffer.byteLength ~ 4.5MB > 4MB
+    const multiByteStr = '€'.repeat(1_500_000);
+    const req: any = {
+      method: 'POST',
+      headers: { origin: 'https://app.vercel.app' },
+      body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: { text: multiByteStr } },
+    };
+    const res = createMockRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(413);
+    expect(res.body?.error).toContain('Payload muito grande');
+  });
+
+  it('valida payload como objeto plano e Content-Type inválido', async () => {
+    const reqInvalidCt: any = {
+      method: 'POST',
+      headers: { origin: 'https://app.vercel.app', 'content-type': 'application/x-www-form-urlencoded' },
+      body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: {} },
+    };
+    const resCt = createMockRes();
+    await handler(reqInvalidCt, resCt);
+    expect(resCt.statusCode).toBe(415);
+
+    const reqInvalidPayload: any = {
+      method: 'POST',
+      headers: { origin: 'https://app.vercel.app' },
+      body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: 'not-an-object' },
+    };
+    const resPayload = createMockRes();
+    await handler(reqInvalidPayload, resPayload);
+    expect(resPayload.statusCode).toBe(400);
+    expect(resPayload.body?.error).toBe('Payload inválido');
+  });
+
+  describe('Chamadas upstream (Groq/Gemini), timeouts e respostas não-JSON', () => {
+    const originalFetch = globalThis.fetch;
+    const originalGroqKey = process.env.GROQ_API_KEY;
+    const originalGeminiKey = process.env.GEMINI_API_KEY;
+
+    beforeEach(() => {
+      process.env.GROQ_API_KEY = 'gsk_test_server_key_1234567890';
+      process.env.GEMINI_API_KEY = 'AIzaSyTestServerKey12345678901234567890';
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      if (originalGroqKey === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = originalGroqKey;
+      if (originalGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalGeminiKey;
+    });
+
+    it('passa AbortSignal para fetch upstream e retorna 504 em TimeoutError', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      globalThis.fetch = vi.fn(async (_url: any, init?: RequestInit) => {
+        capturedSignal = init?.signal as AbortSignal | undefined;
+        const err = new Error('The operation timed out');
+        err.name = 'TimeoutError';
+        throw err;
+      }) as any;
+
+      const req: any = {
+        method: 'POST',
+        headers: { origin: 'https://app.vercel.app' },
+        body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: { messages: [] } },
+      };
+      const res = createMockRes();
+
+      await handler(req, res);
+
+      expect(capturedSignal).toBeDefined();
+      expect(res.statusCode).toBe(504);
+      expect(res.headers['Cache-Control']).toBe('no-store');
+    });
+
+    it('converte resposta HTML/não-JSON de erro upstream em JSON estruturado', async () => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: false,
+        status: 502,
+        text: async () => '<html><body>502 Bad Gateway</body></html>',
+      })) as any;
+
+      const req: any = {
+        method: 'POST',
+        headers: { origin: 'https://app.vercel.app' },
+        body: { provider: 'gemini', model: 'gemini-3.8-flash', payload: { contents: [] } },
+      };
+      const res = createMockRes();
+
+      await handler(req, res);
+
+      expect(res.statusCode).toBe(502);
+      expect(res.headers['Content-Type']).toBe('application/json');
+      expect(res.body?.error).toContain('Erro HTTP 502');
+    });
+
+    it('retorna 502 quando upstream responde 200 com corpo não-JSON', async () => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => 'not-json-body',
+      })) as any;
+
+      const req: any = {
+        method: 'POST',
+        headers: { origin: 'https://app.vercel.app' },
+        body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: { messages: [] } },
+      };
+      const res = createMockRes();
+
+      await handler(req, res);
+
+      expect(res.statusCode).toBe(502);
+      expect(res.body?.error).toContain('não-JSON');
+    });
   });
 });

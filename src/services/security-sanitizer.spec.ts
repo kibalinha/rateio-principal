@@ -107,6 +107,26 @@ describe('SecuritySanitizerService - Blindagem de Credenciais e Proteção Anti-
         assertSafeSupabaseKey('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJzZXJ2aWNlX3JvbGUifQ.signature');
       }).toThrow(/ALERTA CRÍTICO DE SEGURANÇA/);
     });
+
+    it('deve detectar service_role em JWT base64url sem padding e com espaços no JSON', () => {
+      // Payload com tamanho não múltiplo de 4 e espaço após ":"
+      const rawPayload = JSON.stringify({ role: 'service_role', iat: 1700000000 });
+      const spacedPayload = rawPayload.replace('":"', '": "');
+      const base64url = Buffer.from(spacedPayload, 'utf8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const jwt = `eyJhbGciOiJIUzI1NiJ9.${base64url}.sig`;
+      expect(() => assertSafeSupabaseKey(jwt)).toThrow(/ALERTA CRÍTICO DE SEGURANÇA/);
+    });
+
+    it('deve mascarar chaves sb_secret_ e chaves Groq com hífen/underscore', () => {
+      const msg = 'Error sb_secret_abc1234567890 and gsk_abc-123_def4567890';
+      const sanitized = sanitizeSecurityString(msg);
+      expect(sanitized).not.toContain('abc1234567890');
+      expect(sanitized).not.toContain('abc-123_def4567890');
+    });
   });
 
   describe('SecuritySanitizerService - Instância Injetável', () => {

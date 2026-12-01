@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { parseOcrReadingNumber } from './gemini.service';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { GeminiService, parseOcrReadingNumber } from './gemini.service';
 
 describe('OCR - parseOcrReadingNumber', () => {
   it('deve converter número com ponto em inteiro unificado (ex: 456.567 -> 456567)', () => {
@@ -37,10 +37,65 @@ describe('OCR - parseOcrReadingNumber', () => {
     expect(parseOcrReadingNumber('456.567 kWh')).toBe(456567);
   });
 
-  it('deve retornar null para valores nulos, vazios ou inválidos', () => {
+  it('deve retornar null para valores nulos, vazios, negativos ou não finitos', () => {
     expect(parseOcrReadingNumber(null)).toBeNull();
     expect(parseOcrReadingNumber('')).toBeNull();
     expect(parseOcrReadingNumber(undefined)).toBeNull();
     expect(parseOcrReadingNumber('abc')).toBeNull();
+    expect(parseOcrReadingNumber(Infinity)).toBeNull();
+    expect(parseOcrReadingNumber(-Infinity)).toBeNull();
+    expect(parseOcrReadingNumber(NaN)).toBeNull();
+    expect(parseOcrReadingNumber(-150)).toBeNull();
+  });
+});
+
+describe('GeminiService - Pipeline OCR e Tratamento de Erros', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('extractWithQwen aceita JSON envolto em markdown fences e passa signal ao fetch', async () => {
+    let seenSignal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn(async (_url: any, init?: RequestInit) => {
+      seenSignal = init?.signal as AbortSignal | undefined;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: '```json\n{"reading": 1234, "detectedDigits": "1234", "meterType": "digital", "confidence": "high"}\n```'
+              }
+            }
+          ]
+        })
+      };
+    }) as any;
+
+    const svc = new GeminiService();
+    const res = await svc.extractWithQwen('AAAA', 'image/jpeg', 'luz');
+
+    expect(seenSignal).toBeDefined();
+    expect(res.success).toBe(true);
+    expect(res.reading).toBe(1234);
+  });
+
+  it('extractWithGemini passa AbortSignal ao fetch e retorna erro seguro em falha de rede', async () => {
+    let seenSignal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn(async (_url: any, init?: RequestInit) => {
+      seenSignal = init?.signal as AbortSignal | undefined;
+      throw new Error('Failed with AIzaSyA1234567890abcdef1234567890abcdef99');
+    }) as any;
+
+    const svc = new GeminiService();
+    const res = await svc.extractWithGemini('AAAA', 'image/jpeg', 'agua', true);
+
+    expect(seenSignal).toBeDefined();
+    expect(res.success).toBe(false);
+    expect(res.error).not.toContain('AIzaSyA1234567890');
+    expect(res.fallbackUsed).toBe(true);
   });
 });

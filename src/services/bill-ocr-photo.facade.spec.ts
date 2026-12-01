@@ -418,4 +418,30 @@ describe('BillOcrPhotoFacade', () => {
     expect(facade.showAiKeyModal()).toBe(false);
     expect(mockGemini.extractWithDualCheck).toHaveBeenCalledTimes(1);
   });
+
+  it('não apaga fotos locais sincronizadas quando fetchMeterPhotos retorna null por erro de rede', async () => {
+    const localSynced = makePhoto({ storeId: 'store-1', synced: true });
+    mockIndexedDb.getMeterPhotosForMonth
+      .mockResolvedValueOnce({ 'store-1': localSynced })
+      .mockResolvedValueOnce({});
+    mockSupabase.fetchMeterPhotos.mockResolvedValue(null);
+
+    await facade.loadPhotosForSelection('luz', '2026-11', '2026-10', new Map());
+
+    expect(mockIndexedDb.deleteMeterPhoto).not.toHaveBeenCalled();
+    expect(facade.meterPhotos()['store-1']).toEqual(localSynced);
+  });
+
+  it('registra feedback de erro quando extractWithDualCheck lança exceção em onPhotoCaptured', async () => {
+    mockGemini.extractWithDualCheck.mockRejectedValueOnce(new Error('Timeout OCR'));
+    const fakeFile = new Blob(['img'], { type: 'image/jpeg' }) as unknown as File;
+    const fakeInput = { files: [fakeFile], value: 'fake.jpg' } as unknown as HTMLInputElement;
+    const event = { target: fakeInput } as unknown as Event;
+
+    await facade.onPhotoCaptured(event, 'store-1', 'Zara Moda', 'L-101', 120);
+
+    expect(facade.ocrFeedback()['store-1']?.success).toBe(false);
+    expect(facade.isReadingOcr()).toBeNull();
+    expect(facade.isCapturingPhoto()).toBeNull();
+  });
 });

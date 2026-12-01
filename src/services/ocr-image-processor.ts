@@ -133,23 +133,35 @@ export function analyzeAndEnhanceBase64Image(dataUrl: string): Promise<{ enhance
 
     // Timeout de segurança estrito: no mobile nunca pode travar o fluxo
     let finished = false;
-    const timeout = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        resolve({ enhancedDataUrl: dataUrl, quality: fallbackQuality });
+    const img = new Image();
+    let canvas: HTMLCanvasElement | null = null;
+
+    const releaseMemory = () => {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas = null;
       }
-    }, 900);
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+    };
 
     const safeResolve = (result: { enhancedDataUrl: string; quality: ImageQualityReport }) => {
       if (!finished) {
         finished = true;
         clearTimeout(timeout);
+        releaseMemory();
         resolve(result);
       }
     };
 
-    const img = new Image();
+    const timeout = setTimeout(() => {
+      safeResolve({ enhancedDataUrl: dataUrl, quality: fallbackQuality });
+    }, 900);
+
     img.onload = () => {
+      if (finished) return;
       try {
         // Usa canvas leve de no máximo 480px para análise instantânea sem sobrecarregar a GPU/CPU do celular
         const maxThumb = 480;
@@ -157,15 +169,15 @@ export function analyzeAndEnhanceBase64Image(dataUrl: string): Promise<{ enhance
         let h = img.height || 400;
         if (w > maxThumb || h > maxThumb) {
           if (w > h) {
-            h = Math.round((h * maxThumb) / w);
+            h = Math.max(1, Math.round((h * maxThumb) / w));
             w = maxThumb;
           } else {
-            w = Math.round((w * maxThumb) / h);
+            w = Math.max(1, Math.round((w * maxThumb) / h));
             h = maxThumb;
           }
         }
 
-        const canvas = document.createElement('canvas');
+        canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
