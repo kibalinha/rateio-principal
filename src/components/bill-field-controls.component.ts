@@ -64,6 +64,17 @@ export interface FieldStatsSummary {
             }
          </button>
 
+         <!-- Botão OCR em Lote / Reprocessar Fotos (sempre visível quando houver fotos no mês) -->
+         @if (totalPhotosCount > 0 && !isLocked) {
+            <button type="button" (click)="openBatchOcr.emit()"
+               class="text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+               title="Processar ou reprocessar todas as fotos deste mês com IA (mesmo sem pendências)">
+               <span>🔄</span>
+               <span class="hidden sm:inline">Reprocessar OCR ({{ totalPhotosCount }})</span>
+               <span class="sm:hidden">OCR ({{ totalPhotosCount }})</span>
+            </button>
+         }
+
          <!-- Botão Importar (ADM) -->
          @if (canImport) {
             <button (click)="openImportModal.emit()"
