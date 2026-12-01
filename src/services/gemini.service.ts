@@ -248,9 +248,12 @@ export class GeminiService {
   }
 
   /**
-   * Prompt compacto de OCR (~65% menos tokens que a versão anterior, preservando todas as regras críticas).
+   * Prompt compacto de OCR especializado por utilidade.
+   * Para água/gás: força separação explícita entre blackDigits e redDigits antes de reading
+   * (evita concatenar dígitos de tinta vermelha em fundo branco como em hidrômetros Actaris/Itron/Elster).
    */
   private buildCompactOcrPrompt(utilityType: string, context?: OcrReadingContext | null): string {
+    const isWaterOrGas = utilityType === 'agua' || utilityType === 'gas';
     const utilDesc = utilityType === 'luz'
       ? 'energia elétrica (kWh)'
       : utilityType === 'agua'
@@ -258,21 +261,30 @@ export class GeminiService {
         : 'gás (m³)';
     const ctxBlock = formatContextForPrompt(context);
 
-    return `OCR industrial de precisão absoluta para medidor de ${utilDesc}. Extraia o valor numérico acumulado do mostrador principal.
-${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS:
-1. REGRA DE NÚMEROS VERMELHOS (CRÍTICA — APENAS COR FÍSICA VERMELHA):
-   - Em medidores mecânicos/analógicos de água (hidrômetros), gás ou energia com roletes coloridos, DESCARTE SEMPRE todos os dígitos com fundo VERMELHO, borda/moldura VERMELHA ou números impressos em VERMELHO (frações decimais à direita).
-   - NUNCA inclua nem concatene números vermelhos aos pretos!
-     * Ex: roletes pretos "0142" + vermelho "8" => reading: 142 (descarta o 8).
-     * Ex: roletes pretos "0452" + vermelhos "78" => reading: 452 (descarta o 78).
-     * Ex: roletes pretos "00186" + vermelhos "345" => reading: 186 (descarta o 345).
-   - Esta regra de descarte aplica-se EXCLUSIVAMENTE a dígitos de COR VERMELHA no mostrador.
-2. PONTO (.) OU VÍRGULA (,) NO DISPLAY (NÃO VERMELHOS):
-   - Em medidores de energia elétrica ou visores digitais LCD/LED sem dígitos vermelhos, NUNCA descarte dígitos após "." ou "," — una todos os dígitos em um único inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).
-3. IGNORE número de série, ano, modelo, tensão (220V/380V), amperagem e código de barras. Rolete preto entre dois números => dígito menor já completado.
+    if (isWaterOrGas) {
+      return `OCR industrial de precisão para medidor de ${utilDesc}.
+${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS DE COR (CRÍTICO):
+1. Observe a COR da tinta e do fundo de CADA rolete do mostrador principal (da esquerda para a direita):
+   - "blackDigits": APENAS os dígitos impressos em TINTA PRETA (ou brancos em fundo preto) = metros cúbicos inteiros (m³).
+   - "redDigits": os últimos 1, 2 ou 3 dígitos à direita impressos em TINTA VERMELHA (mesmo sobre fundo branco, como em hidrômetros Actaris, Itron, Elster, Saga) ou com fundo/moldura vermelha = frações decimais (litros).
+2. "reading" DEVE conter SOMENTE o número inteiro de "blackDigits" (SEM zeros à esquerda e NUNCA incluindo "redDigits").
+   - Ex 1: mostrador "1 8 5 8" (pretos) + "2 2" (vermelhos) => blackDigits:"1858", redDigits:"22", reading:1858.
+   - Ex 2: mostrador "0 1 4 2" (pretos) + "8" (vermelho) => blackDigits:"0142", redDigits:"8", reading:142.
+   - Ex 3: mostrador "0 0 1 8 6" (pretos) + "3 4 5" (vermelhos) => blackDigits:"00186", redDigits:"345", reading:186.
+3. IGNORE ponteiros pequenos abaixo do visor, número de série, Qn, ano e modelo. Rolete preto entre dois números => dígito menor já completado.
 4. Responda APENAS JSON válido (sem markdown):
-{"reading":12345,"detectedDigits":"12345","meterType":"digital"|"analogico_rolete"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"curta (máx 12 palavras)"}
-Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
+{"blackDigits":"1858","redDigits":"22","reading":1858,"detectedDigits":"1858","meterType":"analogico_rolete"|"digital"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"4 pretos (1858); 2 vermelhos (22) descartados"}
+Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
+    }
+
+    return `OCR industrial de precisão para medidor de ${utilDesc}. Extraia a leitura acumulada (kWh) do mostrador principal.
+${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS:
+1. DÍGITOS VERMELHOS (se houver): em medidor mecânico com rolete vermelho (tinta vermelha ou fundo vermelho), coloque os pretos em "blackDigits", os vermelhos em "redDigits" e NUNCA inclua os vermelhos em "reading".
+2. PONTO (.) OU VÍRGULA (,) NO DISPLAY (NÃO VERMELHOS): em medidor de energia digital LCD/LED, NUNCA descarte dígitos após "." ou "," — una todos os dígitos em um único inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).
+3. IGNORE série, ano, modelo, tensão (220V/380V), amperagem e código de barras. Rolete preto entre dois números => dígito menor já completado.
+4. Responda APENAS JSON válido (sem markdown):
+{"blackDigits":"12345","redDigits":"","reading":12345,"detectedDigits":"12345","meterType":"digital"|"analogico_rolete"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"curta (máx 12 palavras)"}
+Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
   }
 
   /**
@@ -308,10 +320,29 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
       const validated = OcrRawResponseSchema.safeParse(rawParsed);
       if (validated.success) {
         const parsed = validated.data;
-        const num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
-        const detectedDigits = parsed.detectedDigits != null
-          ? String(parsed.detectedDigits)
-          : (num !== null ? String(num) : null);
+        const blackStr = parsed.blackDigits != null ? String(parsed.blackDigits).replace(/[^\d]/g, '') : '';
+        const redStr = parsed.redDigits != null ? String(parsed.redDigits).replace(/[^\d]/g, '') : '';
+
+        let num: number | null;
+        if (blackStr) {
+          // Quando o modelo separou explicitamente blackDigits e redDigits, usa blackDigits como fonte de verdade
+          num = parseInt(blackStr, 10);
+          if (isNaN(num)) num = null;
+        } else {
+          num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
+          // Salvaguarda: se redDigits veio preenchido e reading ainda terminou com redDigits concatenado, remove o sufixo vermelho
+          if (num !== null && redStr) {
+            const numStr = String(num);
+            if (numStr.length > redStr.length && numStr.endsWith(redStr)) {
+              const stripped = parseInt(numStr.slice(0, -redStr.length), 10);
+              if (!isNaN(stripped)) num = stripped;
+            }
+          }
+        }
+
+        const detectedDigits = blackStr
+          ? blackStr
+          : (parsed.detectedDigits != null ? String(parsed.detectedDigits) : (num !== null ? String(num) : null));
 
         return {
           success: num !== null,
@@ -689,7 +720,7 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
           {
             responseMimeType: 'application/json',
             temperature: 0,
-            maxOutputTokens: 160
+            maxOutputTokens: 200
           },
           controller.signal
         );

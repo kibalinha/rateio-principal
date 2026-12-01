@@ -483,10 +483,10 @@ export class BillOcrPhotoFacade implements OnDestroy {
         const ocrCtx = this.buildOcrContext(storeId, type);
         const smartProvider = getRecommendedProvider(this.ocrFeedbackService.entries(), type, ocrCtx?.meterType);
         const initialLabel = smartProvider === 'gemini'
-          ? 'Gemini 2.5 Flash-Lite'
+          ? 'Gemini 3.5 Flash-Lite'
           : smartProvider === 'qwen'
             ? 'Qwen 3.8 27B (Groq)'
-            : 'Gemini 2.5 Flash-Lite + OpenRouter Free';
+            : 'Gemini 3.5 Flash-Lite + OpenRouter Free';
         this.ocrCurrentModelLabel.set(initialLabel);
 
         try {
@@ -521,7 +521,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
               ? '🌐 OpenRouter Free'
               : ocrResult.provider === 'qwen'
                 ? '⚡ Qwen 3.8 27B (Groq)'
-                : (ocrResult.fallbackUsed ? '🤖 Gemini 2.5 Flash-Lite (Fallback)' : '🤖 Gemini 2.5 Flash-Lite');
+                : (ocrResult.fallbackUsed ? '🤖 Gemini 3.5 Flash-Lite (Fallback)' : '🤖 Gemini 3.5 Flash-Lite');
 
             this.ocrFeedback.update(prev => ({
               ...prev,
@@ -663,14 +663,14 @@ export class BillOcrPhotoFacade implements OnDestroy {
     this.isReadingOcr.set(storeId);
     this.ocrCurrentModelLabel.set(
       effectiveProvider === 'gemini'
-        ? 'Gemini 2.5 Flash-Lite'
+        ? 'Gemini 3.5 Flash-Lite'
         : effectiveProvider === 'openrouter'
           ? 'OpenRouter Free'
           : effectiveProvider === 'qwen'
             ? 'Qwen 3.8 27B (Groq)'
             : smartProvider === 'gemini'
-              ? 'Gemini 2.5 Flash-Lite (Recomendado)'
-              : 'Gemini 2.5 Flash-Lite + OpenRouter Free'
+              ? 'Gemini 3.5 Flash-Lite (Recomendado)'
+              : 'Gemini 3.5 Flash-Lite + OpenRouter Free'
     );
 
     try {
@@ -713,7 +713,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
           ? '🌐 OpenRouter Free'
           : ocrResult.provider === 'qwen'
             ? '⚡ Qwen 3.8 27B (Groq)'
-            : (ocrResult.fallbackUsed ? '🤖 Gemini 2.5 Flash-Lite (Fallback)' : '🤖 Gemini 2.5 Flash-Lite');
+            : (ocrResult.fallbackUsed ? '🤖 Gemini 3.5 Flash-Lite (Fallback)' : '🤖 Gemini 3.5 Flash-Lite');
 
         this.ocrFeedback.update(prev => ({
           ...prev,
@@ -880,7 +880,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
       currentLuc: '',
       successCount: 0,
       failCount: 0,
-      currentModel: 'Gemini 2.5 Flash-Lite + OpenRouter Free'
+      currentModel: 'Gemini 3.5 Flash-Lite + OpenRouter Free'
     });
     this.showBatchOcrModal.set(true);
   }
@@ -942,7 +942,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
       currentLuc: candidates[0]?.luc || '',
       successCount: 0,
       failCount: 0,
-      currentModel: 'Gemini 2.5 Flash-Lite / OpenRouter Free'
+      currentModel: 'Gemini 3.5 Flash-Lite / OpenRouter Free'
     });
 
     let abortedByNavigation = false;
@@ -982,7 +982,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
           currentLuc: storeItem.luc,
           successCount: success,
           failCount: fail,
-          currentModel: 'Gemini 2.5 Flash-Lite + OpenRouter Free'
+          currentModel: 'Gemini 3.5 Flash-Lite + OpenRouter Free'
         });
 
         if (photo && photo.photoDataUrl) {

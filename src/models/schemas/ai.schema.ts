@@ -53,6 +53,8 @@ export const MeterTypeSchema = z.enum([
 export const OcrConfidenceSchema = z.enum(['high', 'medium', 'low']);
 
 export const OcrRawResponseSchema = z.object({
+  blackDigits: z.union([z.string(), z.number()]).nullable().optional(),
+  redDigits: z.union([z.string(), z.number()]).nullable().optional(),
   reading: z.union([z.number(), z.string()]).nullable().optional(),
   detectedDigits: z.union([z.string(), z.number()]).nullable().optional(),
   meterType: MeterTypeSchema.catch('indeterminado').optional(),

@@ -175,4 +175,27 @@ describe('GeminiService - Pipeline OCR e Tratamento de Erros', () => {
     expect(res.reading).toBe(1520);
     expect(fetchCalls).toBe(1);
   });
+
+  it('usa blackDigits e descarta redDigits mesmo se reading vier concatenado (ex: 1858 preto + 22 vermelho => 1858)', async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{
+          content: {
+            parts: [{
+              text: '{"blackDigits":"1858","redDigits":"22","reading":185822,"detectedDigits":"185822","meterType":"analogico_rolete","confidence":"high"}'
+            }]
+          }
+        }]
+      })
+    })) as any;
+
+    const svc = new GeminiService();
+    const res = await svc.extractWithGemini('AAAA', 'image/jpeg', 'agua', false);
+
+    expect(res.success).toBe(true);
+    expect(res.reading).toBe(1858);
+    expect(res.detectedDigits).toBe('1858');
+  });
 });
