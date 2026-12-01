@@ -22,7 +22,7 @@ import { CommonModule } from '@angular/common';
                     </span>
                   }
                 </h3>
-                <p class="text-xs text-slate-500 dark:text-slate-400">Extração automática de leituras por IA (Qwen 3.8 / Gemini)</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Extração automática de leituras por IA (Gemini 3.5 / OpenRouter / Qwen)</p>
               </div>
             </div>
             @if (!isRunning) {

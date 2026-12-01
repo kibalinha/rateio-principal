@@ -210,6 +210,13 @@ export interface FieldStatsSummary {
                   title="Clique para processar fotos em lote com IA">
                   <span>⚡ {{ pendingOcrCount }} foto(s) com OCR pendente</span>
                 </button>
+              } @else if (totalPhotosCount > 0 && !isLocked) {
+                <button type="button"
+                  (click)="openBatchOcr.emit()"
+                  class="bg-slate-200/80 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 text-slate-700 dark:text-slate-200 hover:text-indigo-800 dark:hover:text-indigo-200 text-[10px] px-2 py-0.5 rounded-full font-bold border border-slate-300 dark:border-slate-700 flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                  title="Reprocessar fotos deste mês com IA mesmo sem pendências">
+                  <span>🔄 Reprocessar Fotos OCR ({{ totalPhotosCount }})</span>
+                </button>
               }
             </span>
             <span class="font-mono font-bold text-slate-600 dark:text-slate-400">{{ fieldStats.progressPct }}%</span>
@@ -388,6 +395,20 @@ export interface FieldStatsSummary {
               </button>
             }
 
+            @if (canConfigureBill && visibleToTechCount > 0) {
+              <button type="button"
+                (click)="statusFilterChange.emit(statusFilter === 'only_tech' ? 'all' : 'only_tech')"
+                [class]="statusFilter === 'only_tech' ? 'bg-teal-600 text-white font-extrabold shadow-xs ring-2 ring-teal-400/50' : 'bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-950/70 border border-teal-200 dark:border-teal-800'"
+                class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer font-medium flex items-center gap-1.5"
+                title="Exibir apenas as lojas visíveis para o Técnico em Campo (oculta lojas Só ADM)">
+                <span>👷 Só Téc.</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
+                      [class]="statusFilter === 'only_tech' ? 'bg-teal-800 text-white' : 'bg-teal-200/80 dark:bg-teal-900 text-teal-900 dark:text-teal-200'">
+                  {{ visibleToTechCount }}
+                </span>
+              </button>
+            }
+
             @if (canConfigureBill && hiddenFromTechCount > 0) {
               <button type="button"
                 (click)="statusFilterChange.emit(statusFilter === 'hidden_tech' ? 'all' : 'hidden_tech')"
@@ -465,6 +486,7 @@ export class BillFieldControlsComponent {
   @Input() gasDistributionStats: ReturnType<typeof computeGasDistributionStats> | null = null;
   @Input({ required: true }) fieldStats!: FieldStatsSummary;
   @Input({ required: true }) pendingOcrCount = 0;
+  @Input() totalPhotosCount = 0;
   @Input({ required: true }) prevMonthAudit!: ReturnType<typeof computePrevMonthAudit>;
   @Input({ required: true }) statusFilter: BillStatusFilter = 'all';
   @Input({ required: true }) mobileViewMode: 'cards' | 'step' = 'cards';
@@ -472,6 +494,7 @@ export class BillFieldControlsComponent {
   @Input({ required: true }) sortBy = 'route';
   @Input({ required: true }) sortDirection: 'asc' | 'desc' = 'asc';
   @Input({ required: true }) hiddenFromTechCount = 0;
+  @Input() visibleToTechCount = 0;
   @Input() currentStepRouteOrder: number | undefined;
   @Input({ required: true }) stepIndex = 0;
 

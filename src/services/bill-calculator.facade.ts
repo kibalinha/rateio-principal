@@ -348,6 +348,10 @@ export class BillCalculatorFacade {
     () => this.tableData().filter(item => item.hiddenFromTech).length
   );
 
+  readonly visibleToTechCount = computed(
+    () => this.tableData().filter(item => !item.hiddenFromTech).length
+  );
+
   readonly fieldStats = computed(() => {
     const list = this.fieldTableData();
     const total = list.length;

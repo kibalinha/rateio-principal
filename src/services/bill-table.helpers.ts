@@ -20,7 +20,7 @@ import {
   ZeroConsumptionLearning
 } from './bill-audit.helpers';
 
-export type BillStatusFilter = 'all' | 'pending' | 'completed' | 'alert' | 'prev_missing' | 'hidden_tech';
+export type BillStatusFilter = 'all' | 'pending' | 'completed' | 'alert' | 'prev_missing' | 'hidden_tech' | 'only_tech';
 
 export interface PreviousReadingEntry {
   reading: number;
@@ -622,6 +622,8 @@ export function filterAndSortBillRows(params: {
     list = list.filter(item => item.hasSuspiciousAlert);
   } else if (filter === 'hidden_tech') {
     list = list.filter(item => item.hiddenFromTech);
+  } else if (filter === 'only_tech') {
+    list = list.filter(item => !item.hiddenFromTech);
   } else if (filter === 'prev_missing') {
     list = list.filter(
       item =>
