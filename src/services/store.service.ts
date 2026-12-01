@@ -66,6 +66,7 @@ export class StoreService {
   private isLocalWriteInFlight = false;
   private suppressRealtimeUntilMs = 0;
   private realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingMonthlyListsSync = false;
 
   constructor() {
     try {
@@ -117,6 +118,13 @@ export class StoreService {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.syncStoresToSupabase().catch(() => {});
+        if (this.pendingMonthlyListsSync && typeof this.supabase?.syncMonthlyStoreLists === 'function') {
+          this.supabase.syncMonthlyStoreLists(this.monthlyStoreListsSignal())
+            .then(ok => {
+              if (ok) this.pendingMonthlyListsSync = false;
+            })
+            .catch(() => {});
+        }
       });
     }
   }
@@ -130,7 +138,7 @@ export class StoreService {
       const ok = await this.supabase.syncStores(list);
       if (ok) {
         const cleaned = list.map(s => {
-          const { _offlineCreated, ...rest } = s as any;
+          const { _offlineCreated, _dirtySync, ...rest } = s as any;
           return rest as Store;
         });
         this.storesSignal.set(cleaned);
@@ -162,6 +170,7 @@ export class StoreService {
       }
       if (typeof this.supabase?.syncMonthlyStoreLists === 'function') {
         listsOk = await this.supabase.syncMonthlyStoreLists(this.monthlyStoreListsSignal());
+        this.pendingMonthlyListsSync = !listsOk;
       }
       if (typeof this.supabase?.syncHiddenFromTech === 'function') {
         const payload = this.buildHiddenFromTechPayload(this.storesSignal());
@@ -181,13 +190,30 @@ export class StoreService {
       if (this.isLocalWriteInFlight) return;
       if (remoteStores !== null) {
         const local = this.storesSignal();
+        const localById = new Map<string, Store>(local.map(s => [String(s.id), s]));
         const remoteIds = new Set(remoteStores.map(s => String(s.id)));
         // Preserva apenas lojas criadas no modo offline explicitamente não enviadas ainda
         const pendingLocal = local.filter(s => !remoteIds.has(String(s.id)) && (s as any)._offlineCreated);
 
-        let finalStores = remoteStores;
+        let hasLocalDirtyWins = false;
+        const mergedRemoteStores = remoteStores.map(remote => {
+          const localMatch = localById.get(String(remote.id));
+          if (localMatch && localMatch._dirtySync) {
+            const localMs = localMatch.updatedAt ? Date.parse(localMatch.updatedAt) : 0;
+            const remoteMs = remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
+            if (!remote.updatedAt || localMs >= remoteMs) {
+              hasLocalDirtyWins = true;
+              return localMatch;
+            }
+          }
+          return remote;
+        });
+
+        let finalStores = mergedRemoteStores;
         if (pendingLocal.length > 0) {
-          finalStores = [...remoteStores, ...pendingLocal];
+          finalStores = [...mergedRemoteStores, ...pendingLocal];
+        }
+        if (pendingLocal.length > 0 || hasLocalDirtyWins) {
           this.supabase.syncStores(finalStores).catch(() => {});
         }
 
@@ -391,7 +417,16 @@ export class StoreService {
     }
     this.indexedDb?.saveMonthlyStoreLists?.(lists);
     if (syncToCloud) {
-      this.supabase?.syncMonthlyStoreLists?.(lists)?.catch?.(() => {});
+      const syncPromise = this.supabase?.syncMonthlyStoreLists?.(lists);
+      if (syncPromise && typeof syncPromise.then === 'function') {
+        syncPromise
+          .then((ok: boolean) => {
+            this.pendingMonthlyListsSync = !ok;
+          })
+          .catch(() => {
+            this.pendingMonthlyListsSync = true;
+          });
+      }
     }
   }
 
@@ -1450,6 +1485,7 @@ export class StoreService {
   }
 
   updateStore(updatedStore: Store) {
+    const nowIso = new Date().toISOString();
     this.storesSignal.update(list => {
       const updated = list.map(s => {
         if (s.id !== updatedStore.id) return s;
@@ -1460,7 +1496,9 @@ export class StoreService {
           hiddenFromTechAgua: updatedStore.hiddenFromTechAgua !== undefined ? updatedStore.hiddenFromTechAgua : s.hiddenFromTechAgua,
           hiddenFromTechGas: updatedStore.hiddenFromTechGas !== undefined ? updatedStore.hiddenFromTechGas : s.hiddenFromTechGas,
           hiddenFromTech: updatedStore.hiddenFromTech !== undefined ? updatedStore.hiddenFromTech : s.hiddenFromTech,
-          meterNumber: updatedStore.meterNumber !== undefined ? updatedStore.meterNumber : s.meterNumber
+          meterNumber: updatedStore.meterNumber !== undefined ? updatedStore.meterNumber : s.meterNumber,
+          updatedAt: nowIso,
+          _dirtySync: true
         };
       });
       this.persistStores(updated);

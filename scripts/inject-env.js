@@ -14,16 +14,18 @@ if (fs.existsSync(indexPath)) {
   }
 
   if (supabaseUrl) {
+    const safeUrl = JSON.stringify(supabaseUrl);
     html = html.replace(
-      /window\.process\.env\.SUPABASE_URL\s*=\s*window\.process\.env\.SUPABASE_URL\s*\|\|\s*'[^']*';/,
-      `window.process.env.SUPABASE_URL = window.process.env.SUPABASE_URL || '${supabaseUrl}';`
+      /window\.process\.env\.SUPABASE_URL\s*=\s*window\.process\.env\.SUPABASE_URL\s*\|\|\s*['"][^'"]*['"];/,
+      () => `window.process.env.SUPABASE_URL = window.process.env.SUPABASE_URL || ${safeUrl};`
     );
   }
 
   if (supabaseKey) {
+    const safeKey = JSON.stringify(supabaseKey);
     html = html.replace(
-      /window\.process\.env\.SUPABASE_PUBLISHABLE_KEY\s*=\s*window\.process\.env\.SUPABASE_PUBLISHABLE_KEY\s*\|\|\s*'[^']*';/,
-      `window.process.env.SUPABASE_PUBLISHABLE_KEY = window.process.env.SUPABASE_PUBLISHABLE_KEY || '${supabaseKey}';`
+      /window\.process\.env\.SUPABASE_PUBLISHABLE_KEY\s*=\s*window\.process\.env\.SUPABASE_PUBLISHABLE_KEY\s*\|\|\s*['"][^'"]*['"];/,
+      () => `window.process.env.SUPABASE_PUBLISHABLE_KEY = window.process.env.SUPABASE_PUBLISHABLE_KEY || ${safeKey};`
     );
   }
 

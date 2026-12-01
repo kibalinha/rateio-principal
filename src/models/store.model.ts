@@ -23,8 +23,10 @@ export interface Store {
   /** Flag legada global (mantida apenas para retrocompatibilidade com registros anteriores à separação por utilidade) */
   hiddenFromTech?: boolean;
 
-  // Controle de sincronização offline
+  // Controle de sincronização offline e concorrência
+  updatedAt?: string;
   _offlineCreated?: boolean;
+  _dirtySync?: boolean;
 }
 
 export interface MonthlyImportResult {

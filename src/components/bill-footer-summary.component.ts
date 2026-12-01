@@ -8,6 +8,14 @@ import { UtilityType } from '../models';
   imports: [CommonModule, CurrencyPipe, DecimalPipe],
   template: `
           <div class="rounded-xl overflow-hidden border border-orange-200 dark:border-orange-900/60 shadow-sm font-sans animate-fade-in">
+             @if (isOverMetered) {
+               <div class="bg-red-600 text-white px-4 py-2.5 text-xs md:text-sm flex flex-wrap items-center justify-between gap-2 border-b border-red-700" role="alert">
+                 <span class="font-bold">⚠️ Alerta de Sobremedição: Lojistas + AC ultrapassaram a fatura da concessionária.</span>
+                 <span class="font-mono font-semibold">
+                   Excedente: {{ overMeteringConsumption | number:'1.0-4' }} {{ unit }} ({{ overMeteringCost | currency:'BRL' }})
+                 </span>
+               </div>
+             }
              <!-- Compact Mobile Summary -->
              <div class="md:hidden p-4 bg-orange-50 dark:bg-orange-950/60 space-y-2.5">
                 <div class="flex justify-between items-center text-sm">
@@ -110,6 +118,9 @@ export class BillFooterSummaryComponent {
   @Input({ required: true }) commonAreaConsumption = 0;
   @Input({ required: true }) commonAreaCost = 0;
   @Input({ required: true }) commonAreaPct = '0.0';
+  @Input() isOverMetered = false;
+  @Input() overMeteringConsumption = 0;
+  @Input() overMeteringCost = 0;
   @Input({ required: true }) airConditioningConsumption = 0;
   @Input({ required: true }) airConditioningCost = 0;
   @Input({ required: true }) airConditioningPct = '0.0';

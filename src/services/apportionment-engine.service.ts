@@ -27,6 +27,9 @@ export interface CommonAreaResult {
   cost: number;
   consumptionPct: number;
   costPct: number;
+  isOverMetered?: boolean;
+  overMeteringConsumption?: number;
+  overMeteringCost?: number;
 }
 
 export interface RateioSummaryResult {
@@ -50,7 +53,10 @@ export interface RateioSummaryResult {
  * Converte string numérica no padrão pt-BR (ex: "994.683", "1.114.768,50", "56,89") para number.
  * Trata ponto seguido de 3 dígitos (ex: "994.683", "56.890") ou múltiplos pontos como separador de milhar.
  */
-export function parsePtBrNumber(raw: string | number | null | undefined): number {
+export function parsePtBrNumber(
+  raw: string | number | null | undefined,
+  options?: { preferDecimalDot?: boolean }
+): number {
   if (raw === null || raw === undefined) return 0;
   if (typeof raw === 'number') return isNaN(raw) ? 0 : raw;
 
@@ -74,8 +80,10 @@ export function parsePtBrNumber(raw: string | number | null | undefined): number
   } else if (hasDot) {
     const parts = cleaned.split('.');
     const firstPartDigits = parts[0].replace('-', '');
-    // Múltiplos pontos (ex: 1.114.768) ou ponto único seguido de exatamente 3 dígitos (ex: 994.683, 56.890, exceto 0.xxx)
-    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && firstPartDigits !== '0')) {
+    if (options?.preferDecimalDot && parts.length === 2) {
+      normalized = cleaned;
+    } else if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && firstPartDigits !== '0')) {
+      // Múltiplos pontos (ex: 1.114.768) ou ponto único seguido de exatamente 3 dígitos (ex: 994.683, 56.890, exceto 0.xxx)
       normalized = cleaned.replace(/\./g, '');
     }
   }
@@ -101,7 +109,12 @@ export function calculateUnitPrice(totalBillAmount: number, totalConsumption: nu
   return totalBillAmount / totalConsumption;
 }
 
-export function calculateReadingDifference(currentReading: number, prevReading: number, isRollover: boolean = false): number {
+export function calculateReadingDifference(
+  currentReading: number,
+  prevReading: number,
+  isRollover: boolean = false,
+  meterCapacity?: number
+): number {
   const curr = Number(currentReading) || 0;
   const prev = Number(prevReading) || 0;
 
@@ -114,7 +127,10 @@ export function calculateReadingDifference(currentReading: number, prevReading: 
 
   if (isRollover && curr < prev && prev > 0) {
     const digitsCount = Math.max(3, Math.floor(Math.abs(prev)).toString().length);
-    const digitsBase = Math.pow(10, digitsCount);
+    const digitsBase =
+      meterCapacity && Number.isFinite(meterCapacity) && meterCapacity > prev
+        ? meterCapacity
+        : Math.pow(10, digitsCount);
     return Math.max(0, (digitsBase - prev) + curr);
   }
 
@@ -234,7 +250,15 @@ export function calculateCommonArea(
   isGasProportional: boolean = false
 ): CommonAreaResult {
   if (isGasProportional) {
-    return { consumption: 0, cost: 0, consumptionPct: 0, costPct: 0 };
+    return {
+      consumption: 0,
+      cost: 0,
+      consumptionPct: 0,
+      costPct: 0,
+      isOverMetered: false,
+      overMeteringConsumption: 0,
+      overMeteringCost: 0
+    };
   }
 
   const remainingConsumption = totalConcessionariaConsumption - tenantsConsumption - acConsumption;
@@ -242,6 +266,14 @@ export function calculateCommonArea(
 
   const safeConsumption = Math.max(0, Number(remainingConsumption.toFixed(4)));
   const safeCost = Math.max(0, Number(remainingCost.toFixed(2)));
+
+  const overMeteringConsumption = remainingConsumption < -0.0001
+    ? Number(Math.abs(remainingConsumption).toFixed(4))
+    : 0;
+  const overMeteringCost = remainingCost < -0.01
+    ? Number(Math.abs(remainingCost).toFixed(2))
+    : 0;
+  const isOverMetered = overMeteringConsumption > 0 || overMeteringCost > 0;
 
   const consumptionPct = totalConcessionariaConsumption > 0 
     ? Number(((safeConsumption / totalConcessionariaConsumption) * 100).toFixed(2)) 
@@ -254,7 +286,10 @@ export function calculateCommonArea(
     consumption: safeConsumption,
     cost: safeCost,
     consumptionPct,
-    costPct
+    costPct,
+    isOverMetered,
+    overMeteringConsumption,
+    overMeteringCost
   };
 }
 

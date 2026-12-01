@@ -11,12 +11,14 @@ export const SupabaseStoreRowSchema = z.object({
   contrato: z.union([z.string(), z.number()]).nullable().optional(),
   name: z.union([z.string(), z.number()]).transform(String),
   route_order: z.union([z.number(), z.string()]).nullable().optional(),
+  meter_number: z.union([z.string(), z.number()]).nullable().optional(),
   active: z.boolean().nullable().optional(),
   deactivated_at: z.string().nullable().optional(),
   deactivation_reason: z.string().nullable().optional(),
   uses_luz: z.boolean().nullable().optional(),
   uses_agua: z.boolean().nullable().optional(),
   uses_gas: z.boolean().nullable().optional(),
+  updated_at: z.string().nullable().optional(),
 });
 
 export type SupabaseStoreRow = z.infer<typeof SupabaseStoreRowSchema>;

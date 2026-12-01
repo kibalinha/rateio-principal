@@ -286,7 +286,8 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
         uses_agua: s.usesAgua !== false,
         uses_gas: s.usesGas === true,
         route_order: s.routeOrder !== undefined && s.routeOrder !== null ? Number(s.routeOrder) : null,
-        updated_at: new Date().toISOString()
+        meter_number: s.meterNumber ? String(s.meterNumber).trim() : null,
+        updated_at: s.updatedAt || new Date().toISOString()
       }));
 
       const CHUNK_SIZE = 500;
@@ -298,9 +299,14 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
             this.isTableReady.set(false);
             return false;
           }
-          // Fallback transparente se a coluna route_order ainda não foi criada no Supabase
-          if (error.message?.includes('route_order') || error.code === '42703' || error.code === 'PGRST204') {
-            const fallbackRecords = chunk.map(({ route_order, ...rest }) => rest);
+          // Fallback transparente se route_order ou meter_number ainda não foram criadas no Supabase
+          if (
+            error.message?.includes('route_order') ||
+            error.message?.includes('meter_number') ||
+            error.code === '42703' ||
+            error.code === 'PGRST204'
+          ) {
+            const fallbackRecords = chunk.map(({ route_order, meter_number, ...rest }) => rest);
             const { error: fallbackErr } = await client.from('stores').upsert(fallbackRecords, { onConflict: 'id' });
             if (fallbackErr) {
               console.error('Erro ao salvar lote de lojas no Supabase:', fallbackErr);
@@ -382,12 +388,16 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
           contrato: row.contrato !== undefined && row.contrato !== null && row.contrato !== '' ? String(row.contrato) : undefined,
           name: row.name,
           routeOrder: row.route_order !== undefined && row.route_order !== null ? Number(row.route_order) : undefined,
+          meterNumber: row.meter_number !== undefined && row.meter_number !== null && String(row.meter_number).trim() !== ''
+            ? String(row.meter_number).trim()
+            : undefined,
           active: row.active !== false,
           deactivatedAt: row.deactivated_at || undefined,
           deactivationReason: row.deactivation_reason || undefined,
           usesLuz: row.uses_luz !== false,
           usesAgua: row.uses_agua !== false,
-          usesGas: row.uses_gas === true
+          usesGas: row.uses_gas === true,
+          updatedAt: row.updated_at || undefined
         });
       }
       return stores;

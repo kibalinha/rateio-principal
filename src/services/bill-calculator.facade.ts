@@ -377,6 +377,9 @@ export class BillCalculatorFacade {
 
   readonly commonAreaConsumption = computed(() => this.commonArea().consumption);
   readonly commonAreaCost = computed(() => this.commonArea().cost);
+  readonly isOverMetered = computed(() => Boolean(this.commonArea().isOverMetered));
+  readonly overMeteringConsumption = computed(() => this.commonArea().overMeteringConsumption || 0);
+  readonly overMeteringCost = computed(() => this.commonArea().overMeteringCost || 0);
 
   readonly closingChecklist = computed(() =>
     computeClosingChecklist({

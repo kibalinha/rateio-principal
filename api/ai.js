@@ -6,12 +6,43 @@ const GROQ_MODELS = new Set(['qwen/qwen3.8-27b', 'llama-3.3-70b-versatile']);
 const GEMINI_MODELS = new Set(['gemini-3.8-flash', 'gemini-2.5-flash']);
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
+function extractOrigin(headerValue) {
+  if (!headerValue || typeof headerValue !== 'string') return '';
+  try {
+    return new URL(headerValue).origin;
+  } catch {
+    return '';
+  }
+}
+
 function isOriginAllowed(req) {
   const allowed = (process.env.AI_ALLOWED_ORIGINS || '')
-    .split(',').map(s => s.trim()).filter(Boolean);
-  if (allowed.length === 0) return true; // sem lista configurada: aceita (mesma origem via Vercel)
-  const origin = req.headers.origin || req.headers.referer || '';
-  return allowed.some(a => origin.startsWith(a));
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => extractOrigin(s) || s.replace(/\/+$/, ''));
+
+  const reqOrigin = extractOrigin(req.headers?.origin || req.headers?.referer || '');
+
+  if (allowed.length > 0) {
+    return Boolean(reqOrigin) && allowed.includes(reqOrigin);
+  }
+
+  // Sem AI_ALLOWED_ORIGINS explícita: restringe à mesma origem (host) em produção
+  const host = req.headers?.host || '';
+  if (reqOrigin && host) {
+    try {
+      return new URL(reqOrigin).host === host;
+    } catch {
+      return false;
+    }
+  }
+
+  if (req.headers?.['sec-fetch-site'] === 'same-origin') {
+    return true;
+  }
+
+  return process.env.VERCEL_ENV !== 'production' && process.env.NODE_ENV !== 'production';
 }
 
 export default async function handler(req, res) {
@@ -23,7 +54,17 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'Origem não autorizada' });
   }
 
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+  let body = {};
+  if (typeof req.body === 'string') {
+    try {
+      body = JSON.parse(req.body || '{}');
+    } catch {
+      return res.status(400).json({ error: 'JSON inválido no corpo da requisição' });
+    }
+  } else if (req.body && typeof req.body === 'object') {
+    body = req.body;
+  }
+
   if (JSON.stringify(body).length > MAX_BODY_BYTES) {
     return res.status(413).json({ error: 'Payload muito grande' });
   }

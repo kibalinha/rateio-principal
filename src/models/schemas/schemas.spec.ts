@@ -118,16 +118,20 @@ describe('Zod Schemas - Supabase Rows', () => {
         contrato: 'C-200',
         name: 'Loja Teste',
         route_order: 5,
+        meter_number: 'REL-101',
         active: true,
         uses_luz: true,
         uses_agua: false,
         uses_gas: false,
+        updated_at: '2026-11-30T12:00:00.000Z',
       });
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.id).toBe('101');
         expect(result.data.luc).toBe('101');
         expect(result.data.name).toBe('Loja Teste');
+        expect(result.data.meter_number).toBe('REL-101');
+        expect(result.data.updated_at).toBe('2026-11-30T12:00:00.000Z');
       }
     });
 

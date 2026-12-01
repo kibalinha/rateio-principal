@@ -318,10 +318,13 @@ describe('ApportionmentEngineService - Cálculos Matemáticos de Rateio', () => 
       expect(common.costPct).toBe(0);
     });
 
-    it('não deve gerar valores negativos de área comum em caso de sobre-medição', () => {
+    it('não deve gerar valores negativos de área comum em caso de sobre-medição e deve sinalizar excedente', () => {
       const common = calculateCommonArea(100, 200, 150, 300, 0, 0, false);
       expect(common.consumption).toBe(0);
       expect(common.cost).toBe(0);
+      expect(common.isOverMetered).toBe(true);
+      expect(common.overMeteringConsumption).toBe(50);
+      expect(common.overMeteringCost).toBe(100);
     });
   });
 
@@ -522,7 +525,14 @@ describe('ApportionmentEngineService - Cálculos Matemáticos de Rateio', () => 
       expect(parsePtBrNumber('162.000')).toBe(162000);
       expect(parsePtBrNumber('12,34')).toBe(12.34);
       expect(parsePtBrNumber('12.5')).toBe(12.5);
+      expect(parsePtBrNumber('12.345', { preferDecimalDot: true })).toBe(12.345);
+      expect(parsePtBrNumber('1.347', { preferDecimalDot: true })).toBe(1.347);
       expect(parsePtBrNumber('')).toBe(0);
+    });
+
+    it('deve respeitar meterCapacity explícita na virada de medidor fora de potência de 10', () => {
+      expect(calculateReadingDifference(20, 9980, true, 10000)).toBe(40);
+      expect(calculateReadingDifference(20, 4980, true, 5000)).toBe(40);
     });
 
     it('deve formatar números para exibição pt-BR no input', () => {
