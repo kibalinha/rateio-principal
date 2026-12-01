@@ -58,7 +58,10 @@ export class GeminiService {
 
   private markProviderCooldown(provider: OcrEngineProvider, status: number, errText: string): void {
     if (status !== 429 && status !== 403 && status !== 401 && status !== 402 && status !== 404) return;
-    let durationMs = status === 429 ? 10 * 60_000 : 15 * 60_000;
+    const isPerMinuteLimit = /per[\s_-]*minute|rpm/i.test(errText);
+    let durationMs = status === 429
+      ? (isPerMinuteLimit ? 65_000 : 10 * 60_000)
+      : 15 * 60_000;
     // Se Groq/OpenRouter informar "try again in XmYs"
     const match = errText.match(/try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
     if (match) {
@@ -622,11 +625,15 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
           }
         ],
         temperature: 0,
-        max_tokens: 180
+        max_tokens: 350
       }, controller.signal);
 
       const content = data.choices?.[0]?.message?.content || '{}';
-      return this.parseOcrModelOutput(content, 'openrouter', modelLabel, isFallback);
+      const parsed = this.parseOcrModelOutput(content, 'openrouter', modelLabel, isFallback);
+      if (!parsed.success) {
+        this.sanitizer.safeLog('warn', 'OCR OpenRouter', 'OpenRouter Free não retornou leitura válida:', content.slice(0, 200));
+      }
+      return parsed;
     } catch (error: unknown) {
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('warn', 'OCR OpenRouter', 'Falha na chamada ao OpenRouter Free:', sanitizedErr);

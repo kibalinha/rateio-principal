@@ -1027,9 +1027,10 @@ export class BillOcrPhotoFacade implements OnDestroy {
           failCount: fail
         }));
 
-        // Pequeno intervalo para proteger contra limites de requisições de API (rate limit)
+        // Intervalo adaptativo para respeitar limite de 15 RPM do Free Tier em lotes grandes
         if (i < candidates.length - 1 && this.batchDelayMs > 0) {
-          await new Promise(r => setTimeout(r, this.batchDelayMs));
+          const delayMs = candidates.length > 12 && this.batchDelayMs === 350 ? 2200 : this.batchDelayMs;
+          await new Promise(r => setTimeout(r, delayMs));
         }
       }
     } finally {
