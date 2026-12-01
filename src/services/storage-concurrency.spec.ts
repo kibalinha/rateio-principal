@@ -623,4 +623,78 @@ describe('Storage Quota & Optimistic Concurrency Control (Passo D)', () => {
       expect(res.status).toBe(503);
     });
   });
+
+  describe('IndexedDbService.syncPendingData - Merge remoto na fila offline (sync_queue)', () => {
+    it('deve mesclar fatura remota (Técnico B) com leitura offline da fila (Técnico A) antes de chamar syncBill', async () => {
+      const { IndexedDbService } = await import('./indexed-db.service');
+      const idb = Object.create(IndexedDbService.prototype) as any;
+
+      const remoteBill: BillData = {
+        costItems: [{ id: 'c1', name: 'Energia', value: 50000 }],
+        consumptionInput: 1000,
+        acInput: 0,
+        lastUpdated: '2026-11-30T10:05:00.000Z',
+        version: 4,
+        lastModifiedMs: 2000,
+        readings: {
+          'loja-2': { reading: 320, constant: 1, adjustment: 1, calculatedConsumption: 40, updatedAtMs: 2000 }
+        }
+      };
+
+      const offlineQueuedBill: BillData & { _pendingSync?: boolean } = {
+        costItems: [{ id: 'c1', name: 'Energia', value: 45000 }],
+        consumptionInput: 1000,
+        acInput: 0,
+        lastUpdated: '2026-11-30T10:02:00.000Z',
+        version: 3,
+        lastModifiedMs: 1500,
+        _pendingSync: true,
+        readings: {
+          'loja-1': { reading: 185, constant: 1, adjustment: 1, calculatedConsumption: 35, updatedAtMs: 1500 }
+        }
+      };
+
+      const fetchBillMock = vi.fn().mockResolvedValue(remoteBill);
+      const syncBillMock = vi.fn().mockResolvedValue(true);
+      const deleteRecordMock = vi.fn().mockResolvedValue(undefined);
+      const putRecordMock = vi.fn().mockResolvedValue(undefined);
+
+      idb.supabase = {
+        syncStores: vi.fn().mockResolvedValue(true),
+        fetchBill: fetchBillMock,
+        syncBill: syncBillMock,
+        syncMeterPhoto: vi.fn().mockResolvedValue(true),
+        deleteMeterPhoto: vi.fn().mockResolvedValue(true),
+      };
+      idb.isOnline = () => true;
+      idb.syncInFlightPromise = null;
+      idb.syncStatus = { set: vi.fn() };
+      idb.lastSyncTime = { set: vi.fn() };
+      idb.showToast = vi.fn();
+      idb.updatePendingCount = vi.fn().mockResolvedValue(undefined);
+      idb.getStores = vi.fn().mockResolvedValue([]);
+      idb.getAllRecords = vi.fn().mockImplementation(async (store: string) => {
+        if (store === 'sync_queue') {
+          return [{ id: 1, type: 'luz', month: '2026-11', data: offlineQueuedBill, timestamp: 1500, synced: false }];
+        }
+        return [];
+      });
+      idb.deleteRecord = deleteRecordMock;
+      idb.putRecord = putRecordMock;
+
+      await idb.syncPendingData();
+
+      expect(fetchBillMock).toHaveBeenCalledWith('luz', '2026-11');
+      expect(syncBillMock).toHaveBeenCalledTimes(1);
+      const syncedPayload = syncBillMock.mock.calls[0][2];
+      // Ambas as leituras (Técnico A offline + Técnico B online) devem ser preservadas sem sobrescrita
+      expect(syncedPayload.readings['loja-1'].reading).toBe(185);
+      expect(syncedPayload.readings['loja-2'].reading).toBe(320);
+      // Versão mais recente dos custos (ADM/Técnico B) também preservada e _pendingSync removido
+      expect(syncedPayload.costItems[0].value).toBe(50000);
+      expect('_pendingSync' in syncedPayload).toBe(false);
+      expect(deleteRecordMock).toHaveBeenCalledWith('sync_queue', 1);
+      expect(putRecordMock).toHaveBeenCalledWith('bills', expect.objectContaining({ id: 'luz_2026-11', synced: true }));
+    });
+  });
 });

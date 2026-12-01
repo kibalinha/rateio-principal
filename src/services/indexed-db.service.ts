@@ -1,8 +1,8 @@
 import { Injectable, OnDestroy, signal, inject } from '@angular/core';
-import { BillData } from './history.service';
 import { SupabaseService } from './supabase.service';
+import { mergeBillData } from './bill-merge.helpers';
 
-import { SyncQueueItem, MeterPhotoRecord, StorageQuotaInfo, Store } from '../models';
+import { BillData, SyncQueueItem, MeterPhotoRecord, StorageQuotaInfo, Store } from '../models';
 
 export type { SyncQueueItem, MeterPhotoRecord, StorageQuotaInfo };
 
@@ -520,16 +520,25 @@ export class IndexedDbService implements OnDestroy {
 
       for (const item of pendingItems) {
         try {
-          const ok = await this.supabase.syncBill(item.type, item.month, item.data);
+          const { _pendingSync: _dropLocal, ...cleanLocal } = (item.data || {}) as BillData & { _pendingSync?: boolean };
+          let payloadToSync = cleanLocal as BillData;
+
+          if (typeof this.supabase?.fetchBill === 'function') {
+            const remoteBill = await this.supabase.fetchBill(item.type, item.month).catch(() => null);
+            if (remoteBill) {
+              const { merged } = mergeBillData(cleanLocal as BillData, remoteBill);
+              const { _pendingSync: _dropMerged, ...cleanMerged } = merged as BillData & { _pendingSync?: boolean };
+              payloadToSync = cleanMerged as BillData;
+            }
+          }
+
+          const ok = await this.supabase.syncBill(item.type, item.month, payloadToSync);
           if (ok) {
             if (item.id !== undefined) {
               await this.deleteRecord('sync_queue', item.id);
             }
             const key = `${item.type}_${item.month}`;
-            const existing = await this.getBillById(key);
-            if (existing) {
-              await this.putRecord('bills', { ...existing, synced: true });
-            }
+            await this.putRecord('bills', { ...payloadToSync, id: key, synced: true });
             billsSynced++;
           }
         } catch (err) {
