@@ -466,10 +466,10 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
       const isFallback = i > 0;
       const result = await this.runProviderOcr(provider, cleanBase64, mimeType, utilityType, isFallback, context);
       if (result.success && result.reading !== null) {
+        console.log(`[OCR Pipeline] Leitura ${result.reading} extraída via ${result.modelName}.`);
         return result;
       }
       lastResult = result;
-      // Se foi forçado um provedor específico em modo estrito e não há outro saudável, ainda tenta fallback se falhou
     }
 
     return lastResult || {
@@ -675,8 +675,7 @@ Se ilegível/sem medidor: {"reading":null,"detectedDigits":null,"meterType":"ind
           {
             responseMimeType: 'application/json',
             temperature: 0,
-            maxOutputTokens: 160,
-            thinkingConfig: { thinkingBudget: 0 }
+            maxOutputTokens: 160
           },
           controller.signal
         );
