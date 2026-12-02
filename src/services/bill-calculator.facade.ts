@@ -92,6 +92,7 @@ export class BillCalculatorFacade {
   // Field / Mobile Enhanced State
   readonly searchQuery = signal<string>('');
   readonly statusFilter = signal<BillStatusFilter>('all');
+  readonly audienceFilter = signal<'all' | 'only_tech' | 'hidden_tech'>('all');
   readonly sortBy = signal<string>('route');
   readonly sortDirection = signal<'asc' | 'desc'>('asc');
   readonly mobileViewMode = signal<'cards' | 'step'>('cards');
@@ -346,7 +347,13 @@ export class BillCalculatorFacade {
 
   readonly fieldTableData = computed(() => {
     const all = this.tableData();
-    return this.authService.isTech() ? all.filter(item => !item.hiddenFromTech) : all;
+    if (this.authService.isTech()) {
+      return all.filter(item => !item.hiddenFromTech);
+    }
+    const audience = this.audienceFilter();
+    if (audience === 'only_tech') return all.filter(item => !item.hiddenFromTech);
+    if (audience === 'hidden_tech') return all.filter(item => item.hiddenFromTech);
+    return all;
   });
 
   readonly hiddenFromTechCount = computed(

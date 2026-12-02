@@ -408,13 +408,13 @@ export interface FieldStatsSummary {
 
             @if (canConfigureBill && visibleToTechCount > 0) {
               <button type="button"
-                (click)="statusFilterChange.emit(statusFilter === 'only_tech' ? 'all' : 'only_tech')"
-                [class]="statusFilter === 'only_tech' ? 'bg-teal-600 text-white font-extrabold shadow-xs ring-2 ring-teal-400/50' : 'bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-950/70 border border-teal-200 dark:border-teal-800'"
+                (click)="audienceFilterChange.emit(audienceFilter === 'only_tech' ? 'all' : 'only_tech')"
+                [class]="audienceFilter === 'only_tech' ? 'bg-teal-600 text-white font-extrabold shadow-xs ring-2 ring-teal-400/50' : 'bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-950/70 border border-teal-200 dark:border-teal-800'"
                 class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer font-medium flex items-center gap-1.5"
-                title="Exibir apenas as lojas visíveis para o Técnico em Campo (oculta lojas Só ADM)">
+                title="Filtrar todas as abas (Pendentes, Lidas, Alertas) apenas para lojas do Técnico em Campo">
                 <span>👷 Só Téc.</span>
                 <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
-                      [class]="statusFilter === 'only_tech' ? 'bg-teal-800 text-white' : 'bg-teal-200/80 dark:bg-teal-900 text-teal-900 dark:text-teal-200'">
+                      [class]="audienceFilter === 'only_tech' ? 'bg-teal-800 text-white' : 'bg-teal-200/80 dark:bg-teal-900 text-teal-900 dark:text-teal-200'">
                   {{ visibleToTechCount }}
                 </span>
               </button>
@@ -422,13 +422,13 @@ export interface FieldStatsSummary {
 
             @if (canConfigureBill && hiddenFromTechCount > 0) {
               <button type="button"
-                (click)="statusFilterChange.emit(statusFilter === 'hidden_tech' ? 'all' : 'hidden_tech')"
-                [class]="statusFilter === 'hidden_tech' ? 'bg-purple-600 text-white font-extrabold shadow-xs ring-2 ring-purple-400/50' : 'bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-950/70 border border-purple-200 dark:border-purple-800'"
+                (click)="audienceFilterChange.emit(audienceFilter === 'hidden_tech' ? 'all' : 'hidden_tech')"
+                [class]="audienceFilter === 'hidden_tech' ? 'bg-purple-600 text-white font-extrabold shadow-xs ring-2 ring-purple-400/50' : 'bg-purple-50 dark:bg-purple-950/40 text-purple-800 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-950/70 border border-purple-200 dark:border-purple-800'"
                 class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer font-medium flex items-center gap-1.5"
-                title="Lojas ocultas para o Técnico em Campo (visíveis apenas para ADM e incluídas no SAP)">
+                title="Filtrar todas as abas (Pendentes, Lidas, Alertas) apenas para lojas ocultas p/ Téc. (Só ADM)">
                 <span>🙈 Só ADM (Ocultas p/ Téc.)</span>
                 <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
-                      [class]="statusFilter === 'hidden_tech' ? 'bg-purple-800 text-white' : 'bg-purple-200/80 dark:bg-purple-900 text-purple-900 dark:text-purple-200'">
+                      [class]="audienceFilter === 'hidden_tech' ? 'bg-purple-800 text-white' : 'bg-purple-200/80 dark:bg-purple-900 text-purple-900 dark:text-purple-200'">
                   {{ hiddenFromTechCount }}
                 </span>
               </button>
@@ -500,6 +500,7 @@ export class BillFieldControlsComponent {
   @Input() totalPhotosCount = 0;
   @Input({ required: true }) prevMonthAudit!: ReturnType<typeof computePrevMonthAudit>;
   @Input({ required: true }) statusFilter: BillStatusFilter = 'all';
+  @Input() audienceFilter: 'all' | 'only_tech' | 'hidden_tech' = 'all';
   @Input({ required: true }) mobileViewMode: 'cards' | 'step' = 'cards';
   @Input({ required: true }) searchQuery = '';
   @Input({ required: true }) sortBy = 'route';
@@ -519,6 +520,7 @@ export class BillFieldControlsComponent {
   @Output() batchJustifyZero = new EventEmitter<void>();
   @Output() togglePrevMissingFilter = new EventEmitter<void>();
   @Output() statusFilterChange = new EventEmitter<BillStatusFilter>();
+  @Output() audienceFilterChange = new EventEmitter<'all' | 'only_tech' | 'hidden_tech'>();
   @Output() openPrevMonthAudit = new EventEmitter<void>();
   @Output() mobileViewModeChange = new EventEmitter<'cards' | 'step'>();
   @Output() searchQueryChange = new EventEmitter<string>();
