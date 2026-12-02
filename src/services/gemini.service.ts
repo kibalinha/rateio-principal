@@ -356,6 +356,8 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
           success: num !== null,
           reading: num,
           detectedDigits,
+          blackDigitsCount: blackStr ? blackStr.length : (num !== null ? String(Math.floor(Math.abs(num))).length : null),
+          redDigitsCount: redStr ? redStr.length : null,
           meterType: parsed.meterType || 'indeterminado',
           confidence: parsed.confidence || (num !== null ? 'medium' : 'low'),
           explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída (${modelName}).` : 'Leitura não identificada.'),

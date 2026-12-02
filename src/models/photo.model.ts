@@ -19,6 +19,8 @@ export interface MeterOcrResult {
   success: boolean;
   reading: number | null;
   detectedDigits?: string | null;
+  blackDigitsCount?: number | null;
+  redDigitsCount?: number | null;
   meterType?: 'digital' | 'analogico_rolete' | 'analogico_ponteiro' | 'indeterminado';
   confidence: 'high' | 'medium' | 'low';
   explanation?: string;
@@ -42,6 +44,8 @@ export interface DualCheckResult {
 export interface OcrReadingContext {
   previousReading?: number | null;
   expectedIntDigits?: number | null;
+  learnedBlackDigits?: number | null;
+  learnedRedDigits?: number | null;
   meterType?: string;
   corrections?: { ocrValue: number; finalValue: number; sameStore: boolean }[];
 }
@@ -50,6 +54,8 @@ export interface OcrReadingContext {
 export interface OcrPendingConfirmation {
   ocrValue: number;
   detectedDigits?: string | null;
+  blackDigitsCount?: number | null;
+  redDigitsCount?: number | null;
   meterType?: string;
   confidence: 'high' | 'medium' | 'low';
   provider: 'qwen' | 'gemini' | 'openrouter' | 'none';
@@ -69,6 +75,8 @@ export interface OcrFeedbackEntry {
   finalValue: number;
   wasCorrected: boolean;
   detectedDigits?: string | null;
+  blackDigitsCount?: number | null;
+  redDigitsCount?: number | null;
   meterType?: string;
   confidence: 'high' | 'medium' | 'low';
   provider: 'qwen' | 'gemini' | 'openrouter' | 'none';

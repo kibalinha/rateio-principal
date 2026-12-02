@@ -320,6 +320,11 @@ export class BillCalculatorFacade {
 
   readonly totalPhotosCount = computed(() => this.tableData().filter(s => s.hasPhoto).length);
 
+  readonly unconfirmedPhotosCount = computed(() => {
+    const confirmedIds = this.ocrPhotoFacade.getConfirmedStoreIds(this.utilityType(), this.selectedMonth());
+    return this.tableData().filter(s => s.hasPhoto && !confirmedIds.has(s.storeId)).length;
+  });
+
   readonly distributionTotals = computed(() => computeBillDistributionTotals(this.tableData()));
   readonly totalStoresPhysicalConsumption = computed(() => this.distributionTotals().physicalConsumption);
   readonly totalStoresPhysicalCost = computed(() => this.distributionTotals().physicalCost);
@@ -1558,8 +1563,8 @@ export class BillCalculatorFacade {
     this.ocrPhotoFacade.cancelBatchOcr();
   }
 
-  executeBatchOcr(reprocessAll: boolean = false) {
-    return this.ocrPhotoFacade.executeBatchOcr(reprocessAll);
+  executeBatchOcr(mode: boolean | 'pending' | 'unconfirmed' | 'all' = false) {
+    return this.ocrPhotoFacade.executeBatchOcr(mode);
   }
 
   openPhotoViewer(storeId: string, customRecord?: MeterPhotoRecord) {

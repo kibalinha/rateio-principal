@@ -100,20 +100,29 @@ import { CommonModule } from '@angular/common';
                 class="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
                 Fechar
               </button>
-              <div class="flex gap-2">
+              <div class="flex flex-wrap justify-end gap-2">
                 <button 
                   type="button" 
-                  (click)="onExecute(true)" 
-                  class="px-3.5 py-2 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs hover:bg-slate-300 dark:hover:bg-slate-600 cursor-pointer"
-                  title="Reprocessar todas as fotos deste mês mesmo as que já possuem leitura">
-                  🔄 Reprocessar Todas
+                  (click)="onExecute('all')" 
+                  [disabled]="totalPhotosCount === 0"
+                  class="px-3 py-2 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs hover:bg-slate-300 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title="Reprocessar todas as fotos deste mês mesmo as já confirmadas">
+                  🔄 Todas ({{ totalPhotosCount }})
                 </button>
                 <button 
                   type="button" 
-                  (click)="onExecute(false)" 
+                  (click)="onExecute('unconfirmed')" 
+                  [disabled]="unconfirmedCount === 0"
+                  class="px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
+                  title="Reprocessa apenas fotos ainda NÃO confirmadas pelo técnico (economiza tokens)">
+                  ✨ Não Confirmadas ({{ unconfirmedCount }})
+                </button>
+                <button 
+                  type="button" 
+                  (click)="onExecute('pending')" 
                   [disabled]="pendingCount === 0"
-                  class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer">
-                  ⚡ Processar Pendentes ({{ pendingCount }})
+                  class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer">
+                  ⚡ Pendentes ({{ pendingCount }})
                 </button>
               </div>
             }
@@ -129,10 +138,12 @@ export class BatchOcrModalComponent {
   @Input() isRunning = false;
   @Input() progress: any = null;
   @Input() pendingCount = 0;
+  @Input() unconfirmedCount = 0;
+  @Input() totalPhotosCount = 0;
 
   @Output() closed = new EventEmitter<void>();
   @Output() cancel = new EventEmitter<void>();
-  @Output() execute = new EventEmitter<boolean>();
+  @Output() execute = new EventEmitter<'pending' | 'unconfirmed' | 'all'>();
 
   onClose() {
     this.closed.emit();
@@ -142,7 +153,7 @@ export class BatchOcrModalComponent {
     this.cancel.emit();
   }
 
-  onExecute(forceAll: boolean) {
-    this.execute.emit(forceAll);
+  onExecute(mode: 'pending' | 'unconfirmed' | 'all') {
+    this.execute.emit(mode);
   }
 }

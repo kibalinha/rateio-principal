@@ -99,4 +99,24 @@ describe('OCR context', () => {
     expect(text).toContain('moldura vermelha');
     expect(text).not.toContain('456567');
   });
+
+  it('memoriza e injeta perfil físico do medidor (blackDigitsCount e redDigitsCount) da loja', () => {
+    const entries = [
+      entry({
+        storeId: 's1',
+        utilityType: 'gas',
+        blackDigitsCount: 6,
+        redDigitsCount: 2,
+        confirmedAt: '2026-11-01T10:00:00.000Z'
+      })
+    ];
+    const ctx = buildReadingContext(entries, { storeId: 's1', utilityType: 'gas' });
+    expect(ctx.learnedBlackDigits).toBe(6);
+    expect(ctx.learnedRedDigits).toBe(2);
+    expect(ctx.expectedIntDigits).toBe(6);
+
+    const promptBlock = formatContextForPrompt(ctx, 'gas');
+    expect(promptBlock).toContain('6 dígitos inteiros (pretos)');
+    expect(promptBlock).toContain('2 dígitos decimais vermelhos');
+  });
 });

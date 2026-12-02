@@ -55,6 +55,22 @@ export class OcrFeedbackService implements OnDestroy {
     pending: OcrPendingConfirmation;
   }): OcrFeedbackEntry {
     const { pending } = params;
+    const wasCorrected = Math.abs(pending.ocrValue - params.finalValue) > 1e-9;
+    const finalDigits = params.finalValue > 0 ? Math.floor(Math.abs(params.finalValue)).toString().length : null;
+    const blackDigitsCount = wasCorrected
+      ? finalDigits
+      : (pending.blackDigitsCount ?? finalDigits);
+
+    // Se o técnico corrigiu removendo dígitos vermelhos extras (ex: 185822 -> 1858 => 2 dígitos vermelhos),
+    // memoriza automaticamente a quantidade de dígitos vermelhos daquele medidor.
+    let redDigitsCount = pending.redDigitsCount ?? null;
+    if (wasCorrected && params.finalValue > 0 && pending.ocrValue > params.finalValue * 5) {
+      const ratioDigits = Math.round(Math.log10(pending.ocrValue / params.finalValue));
+      if (ratioDigits >= 1 && ratioDigits <= 3) {
+        redDigitsCount = ratioDigits;
+      }
+    }
+
     const entry: OcrFeedbackEntry = {
       id: `${params.utilityType}_${params.month}_${params.storeId}_${Date.now()}`,
       storeId: params.storeId,
@@ -63,8 +79,10 @@ export class OcrFeedbackService implements OnDestroy {
       month: params.month,
       ocrValue: pending.ocrValue,
       finalValue: params.finalValue,
-      wasCorrected: Math.abs(pending.ocrValue - params.finalValue) > 1e-9,
+      wasCorrected,
       detectedDigits: pending.detectedDigits ?? null,
+      blackDigitsCount,
+      redDigitsCount,
       meterType: pending.meterType,
       confidence: pending.confidence,
       provider: pending.provider,

@@ -30,16 +30,27 @@ export function buildReadingContext(
       sameStore: e.storeId === params.storeId
     }));
 
-  const knownType = newestFirst(ofStore)
+  const newestOfStore = newestFirst(ofStore);
+  const knownType = newestOfStore
     .map(e => e.meterType)
     .find(t => !!t && t !== 'indeterminado');
+
+  const learnedBlackDigits = newestOfStore
+    .map(e => e.blackDigitsCount)
+    .find(n => typeof n === 'number' && n >= 2 && n <= 8) ?? null;
+
+  const learnedRedDigits = newestOfStore
+    .map(e => e.redDigitsCount)
+    .find(n => typeof n === 'number' && n >= 1 && n <= 3) ?? null;
 
   const prev = params.previousReading;
   const hasPrev = typeof prev === 'number' && Number.isFinite(prev) && prev > 0;
 
   return {
     previousReading: hasPrev ? (prev as number) : null,
-    expectedIntDigits: hasPrev ? intDigits(prev as number) : null,
+    expectedIntDigits: hasPrev ? intDigits(prev as number) : learnedBlackDigits,
+    learnedBlackDigits,
+    learnedRedDigits,
     meterType: knownType,
     corrections
   };
@@ -72,6 +83,14 @@ export function formatContextForPrompt(ctx?: OcrReadingContext | null, utilityTy
   }
   if (ctx.meterType) {
     lines.push(`- Tipo de medidor já identificado nesta loja: ${ctx.meterType}.`);
+  }
+  if (ctx.learnedBlackDigits != null || ctx.learnedRedDigits != null) {
+    const blackPart = ctx.learnedBlackDigits != null ? `${ctx.learnedBlackDigits} dígitos inteiros (pretos)` : '';
+    const redPart = ctx.learnedRedDigits != null ? `${ctx.learnedRedDigits} dígitos decimais vermelhos à direita (DESCARTAR)` : '';
+    const profile = [blackPart, redPart].filter(Boolean).join(' + ');
+    if (profile) {
+      lines.push(`- Perfil físico memorizado deste medidor: ${profile}.`);
+    }
   }
   if (ctx.corrections?.length) {
     lines.push('- Erros de leitura já corrigidos por técnicos (aprenda com eles):');

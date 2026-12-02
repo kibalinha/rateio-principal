@@ -759,6 +759,15 @@ export class BillOcrPhotoFacade implements OnDestroy {
     }
   }
 
+  /** Retorna os IDs de lojas cujas leituras OCR já foram confirmadas no mês/utilidade atual. */
+  getConfirmedStoreIds(type: UtilityType, month: string): Set<string> {
+    return new Set(
+      (this.ocrFeedbackService.entries?.() || [])
+        .filter(e => e.utilityType === type && e.month === month)
+        .map(e => e.storeId)
+    );
+  }
+
   /** Guarda a leitura da IA para o técnico conferir (passo 1 do aprendizado do OCR). */
   registerOcrPending(storeId: string, ocrResult: MeterOcrResult): void {
     if (ocrResult.reading === null) return;
@@ -767,6 +776,8 @@ export class BillOcrPhotoFacade implements OnDestroy {
       [storeId]: {
         ocrValue: ocrResult.reading as number,
         detectedDigits: ocrResult.detectedDigits ?? null,
+        blackDigitsCount: ocrResult.blackDigitsCount ?? null,
+        redDigitsCount: ocrResult.redDigitsCount ?? null,
         meterType: ocrResult.meterType,
         confidence: ocrResult.confidence,
         provider: ocrResult.provider,
@@ -894,8 +905,10 @@ export class BillOcrPhotoFacade implements OnDestroy {
     this.cancelBatchOcrRequested.set(true);
   }
 
-  async executeBatchOcr(reprocessAll: boolean = false): Promise<void> {
+  async executeBatchOcr(mode: boolean | 'pending' | 'unconfirmed' | 'all' = false): Promise<void> {
     if (!this.host) return;
+    const resolvedMode: 'pending' | 'unconfirmed' | 'all' =
+      mode === true ? 'all' : mode === false ? 'pending' : mode;
     const type = this.host.getUtilityType();
     const month = this.host.getSelectedMonth();
 
@@ -915,9 +928,16 @@ export class BillOcrPhotoFacade implements OnDestroy {
       return;
     }
 
+    const confirmedStoreIds = new Set(
+      (this.ocrFeedbackService.entries?.() || [])
+        .filter(e => e.utilityType === type && e.month === month)
+        .map(e => e.storeId)
+    );
+
     const candidates = this.host.getTableData().filter(s => {
       if (!s.hasPhoto) return false;
-      if (reprocessAll) return true;
+      if (resolvedMode === 'all') return true;
+      if (resolvedMode === 'unconfirmed') return !confirmedStoreIds.has(s.storeId);
       return !s.isRead || s.currentReading === 0;
     });
 

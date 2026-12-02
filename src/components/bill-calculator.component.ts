@@ -378,6 +378,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [isRunning]="facade.isBatchOcrRunning()"
         [progress]="facade.batchOcrProgress()"
         [pendingCount]="facade.pendingOcrCount()"
+        [unconfirmedCount]="facade.unconfirmedPhotosCount()"
+        [totalPhotosCount]="facade.totalPhotosCount()"
         (closed)="facade.closeBatchOcrModal()"
         (cancel)="facade.cancelBatchOcr()"
         (execute)="facade.executeBatchOcr($event)"
