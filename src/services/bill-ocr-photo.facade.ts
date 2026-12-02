@@ -946,6 +946,7 @@ export class BillOcrPhotoFacade implements OnDestroy {
     });
 
     let abortedByNavigation = false;
+    const rateLimitedRetries: Array<{ storeItem: BillTableRow; photo: MeterPhotoRecord }> = [];
 
     try {
       for (let i = 0; i < candidates.length; i++) {
@@ -1013,6 +1014,9 @@ export class BillOcrPhotoFacade implements OnDestroy {
               success++;
             } else {
               fail++;
+              if (ocrResult.error && /429|rate[\s_-]?limit|quota/i.test(ocrResult.error)) {
+                rateLimitedRetries.push({ storeItem, photo });
+              }
             }
           } catch {
             fail++;
@@ -1031,6 +1035,83 @@ export class BillOcrPhotoFacade implements OnDestroy {
         if (i < candidates.length - 1 && this.batchDelayMs > 0) {
           const delayMs = candidates.length > 12 && this.batchDelayMs === 350 ? 2200 : this.batchDelayMs;
           await new Promise(r => setTimeout(r, delayMs));
+        }
+      }
+
+      // Segunda passada automática para fotos que bateram em 429 (rate limit / 15 RPM)
+      if (!abortedByNavigation && !this.cancelBatchOcrRequested() && rateLimitedRetries.length > 0) {
+        if (this.batchDelayMs > 0) {
+          for (let sec = 62; sec > 0; sec--) {
+            if (!this.isSelectionActive(type, month)) {
+              abortedByNavigation = true;
+              break;
+            }
+            if (this.cancelBatchOcrRequested()) break;
+            this.batchOcrProgress.update(p => ({
+              ...p,
+              currentStoreName: `Reprocessando ${rateLimitedRetries.length} foto(s) após limite de cota`,
+              currentLuc: '429',
+              currentModel: `Aguardando cota liberar... ${sec}s`
+            }));
+            await new Promise(r => setTimeout(r, 1000));
+          }
+        }
+
+        if (!abortedByNavigation && !this.cancelBatchOcrRequested()) {
+          this.geminiService.clearProviderCooldowns?.();
+          for (let r = 0; r < rateLimitedRetries.length; r++) {
+            if (!this.isSelectionActive(type, month)) {
+              abortedByNavigation = true;
+              break;
+            }
+            if (this.cancelBatchOcrRequested()) break;
+
+            const { storeItem, photo } = rateLimitedRetries[r];
+            this.batchOcrProgress.update(p => ({
+              ...p,
+              currentStoreName: `${storeItem.storeName} (Retentativa ${r + 1}/${rateLimitedRetries.length})`,
+              currentLuc: storeItem.luc,
+              currentModel: 'Gemini 3.5 Flash-Lite (Retentativa 429)'
+            }));
+
+            try {
+              const retryRes = await this.geminiService.extractMeterReading(
+                photo.photoDataUrl,
+                type,
+                undefined,
+                this.buildOcrContext(storeItem.storeId, type)
+              );
+              if (!this.isSelectionActive(type, month)) {
+                abortedByNavigation = true;
+                break;
+              }
+              if (retryRes.success && retryRes.reading !== null) {
+                this.host.updateDetailedReading(storeItem.storeId, 'reading', retryRes.reading);
+                this.registerOcrPending(storeItem.storeId, retryRes);
+                const updatedPhoto: MeterPhotoRecord = { ...photo, readingValue: retryRes.reading };
+                await this.indexedDb.saveMeterPhoto(updatedPhoto);
+                if (this.indexedDb.isOnline()) {
+                  this.supabaseService.syncMeterPhoto(updatedPhoto).catch(() => {});
+                }
+                if (this.isSelectionActive(type, month)) {
+                  this.meterPhotos.update(prev => ({ ...prev, [storeItem.storeId]: updatedPhoto }));
+                }
+                success++;
+                fail = Math.max(0, fail - 1);
+                this.batchOcrProgress.update(p => ({
+                  ...p,
+                  successCount: success,
+                  failCount: fail
+                }));
+              }
+            } catch {
+              // Mantém como falha
+            }
+
+            if (r < rateLimitedRetries.length - 1 && this.batchDelayMs > 0) {
+              await new Promise(rsv => setTimeout(rsv, 2200));
+            }
+          }
         }
       }
     } finally {

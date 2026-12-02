@@ -4,17 +4,66 @@
 export interface ImageQualityReport {
   brightness: number;       // 0 a 255 (média de luminosidade)
   contrast: number;         // 0 a 128 (desvio padrão)
+  sharpness?: number;       // Variância do Laplaciano na região central (quanto maior, mais nítida)
   isTooDark: boolean;       // < 45
   isTooBright: boolean;     // > 215 (reflexo excessivo no vidro)
   isLowContrast: boolean;   // < 22 (imagem desbotada/embaçada)
+  isBlurry?: boolean;       // sharpness < 18 (foto tremida ou fora de foco)
   qualityScore: 'good' | 'warning' | 'poor';
   warningMessage?: string;
 }
 
 /**
- * Analisa os pixels RGBA para determinar iluminação e contraste.
+ * Calcula a nitidez (variância do operador Laplaciano) na região central da imagem
+ * onde fica o visor do medidor. Valores < 18 indicam foto borrada/fora de foco.
  */
-export function analyzeRgbaQuality(rgbaData: Uint8ClampedArray | number[]): ImageQualityReport {
+export function computeLaplacianSharpness(
+  rgbaData: Uint8ClampedArray | number[],
+  width: number,
+  height: number
+): number {
+  if (width < 6 || height < 6 || rgbaData.length < width * height * 4) return 100;
+
+  const lumaAt = (x: number, y: number) => {
+    const idx = (y * width + x) * 4;
+    return 0.299 * rgbaData[idx] + 0.587 * rgbaData[idx + 1] + 0.114 * rgbaData[idx + 2];
+  };
+
+  // Analisa os 60% centrais (onde fica o mostrador do medidor) com passo 2 para rapidez
+  const xStart = Math.max(1, Math.floor(width * 0.2));
+  const xEnd = Math.min(width - 2, Math.floor(width * 0.8));
+  const yStart = Math.max(1, Math.floor(height * 0.2));
+  const yEnd = Math.min(height - 2, Math.floor(height * 0.8));
+
+  let sumSq = 0;
+  let count = 0;
+  const step = Math.max(1, Math.floor(Math.min(width, height) / 120));
+
+  for (let y = yStart; y <= yEnd; y += step) {
+    for (let x = xStart; x <= xEnd; x += step) {
+      const lap =
+        4 * lumaAt(x, y) -
+        lumaAt(x - 1, y) -
+        lumaAt(x + 1, y) -
+        lumaAt(x, y - 1) -
+        lumaAt(x, y + 1);
+      sumSq += lap * lap;
+      count++;
+    }
+  }
+
+  if (count === 0) return 100;
+  return Math.round(Math.sqrt(sumSq / count) * 10) / 10;
+}
+
+/**
+ * Analisa os pixels RGBA para determinar iluminação, contraste e nitidez (foco).
+ */
+export function analyzeRgbaQuality(
+  rgbaData: Uint8ClampedArray | number[],
+  width?: number,
+  height?: number
+): ImageQualityReport {
   const pixelCount = Math.floor(rgbaData.length / 4);
   if (pixelCount === 0) {
     return {
@@ -58,6 +107,8 @@ export function analyzeRgbaQuality(rgbaData: Uint8ClampedArray | number[]): Imag
   const isTooDark = brightness < 45;
   const isTooBright = brightness > 215;
   const isLowContrast = contrast < 22;
+  const sharpness = width && height ? computeLaplacianSharpness(rgbaData, width, height) : undefined;
+  const isBlurry = sharpness !== undefined ? sharpness < 18 : false;
 
   let qualityScore: 'good' | 'warning' | 'poor' = 'good';
   let warningMessage: string | undefined;
@@ -65,6 +116,9 @@ export function analyzeRgbaQuality(rgbaData: Uint8ClampedArray | number[]): Imag
   if (isTooDark) {
     qualityScore = 'poor';
     warningMessage = '🔦 Foto muito escura: acenda a lanterna ou melhore a luz sobre o visor.';
+  } else if (isBlurry) {
+    qualityScore = sharpness! < 10 ? 'poor' : 'warning';
+    warningMessage = '📷 Foto sem foco/borrada: firme o celular e toque na tela para focar nos números.';
   } else if (isTooBright) {
     qualityScore = 'warning';
     warningMessage = '☀️ Reflexo forte no visor: incline levemente a câmera para evitar o reflexo do vidro.';
@@ -76,9 +130,11 @@ export function analyzeRgbaQuality(rgbaData: Uint8ClampedArray | number[]): Imag
   return {
     brightness,
     contrast,
+    ...(sharpness !== undefined ? { sharpness } : {}),
     isTooDark,
     isTooBright,
     isLowContrast,
+    isBlurry,
     qualityScore,
     warningMessage
   };
@@ -187,7 +243,7 @@ export function analyzeAndEnhanceBase64Image(dataUrl: string): Promise<{ enhance
 
         ctx.drawImage(img, 0, 0, w, h);
         const imgData = ctx.getImageData(0, 0, w, h);
-        const quality = analyzeRgbaQuality(imgData.data);
+        const quality = analyzeRgbaQuality(imgData.data, w, h);
 
         // Avaliação de qualidade e reflexo concluída no thumbnail leve
         // A foto entregue ao OCR permanece na resolução 1200px íntegra para máxima acurácia dos números
@@ -212,11 +268,12 @@ export function analyzeAndEnhanceBase64Image(dataUrl: string): Promise<{ enhance
  */
 export function prepareOcrPayloadImage(
   dataUrl: string,
-  options?: { maxDimension?: number; quality?: number; enhanceContrast?: boolean }
+  options?: { maxDimension?: number; quality?: number; enhanceContrast?: boolean; stripWatermarkBar?: boolean }
 ): Promise<string> {
   const maxDim = options?.maxDimension ?? 768;
   const quality = options?.quality ?? 0.78;
   const shouldEnhance = options?.enhanceContrast ?? true;
+  const stripWatermarkBar = options?.stripWatermarkBar ?? true;
 
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || typeof Image === 'undefined' || !dataUrl || !dataUrl.startsWith('data:image/')) {
@@ -252,8 +309,14 @@ export function prepareOcrPayloadImage(
     img.onload = () => {
       if (finished) return;
       try {
-        let w = img.width || maxDim;
-        let h = img.height || maxDim;
+        const srcW = img.width || maxDim;
+        const rawSrcH = img.height || maxDim;
+        // Remove a faixa inferior da marca d'água (ShopRateio • LUC • ...) só na cópia enviada à IA
+        const barH = stripWatermarkBar && rawSrcH > 200 ? Math.max(28, Math.round(rawSrcH * 0.045)) : 0;
+        const srcH = Math.max(64, rawSrcH - barH);
+
+        let w = srcW;
+        let h = srcH;
         if (w > maxDim || h > maxDim) {
           if (w > h) {
             h = Math.max(1, Math.round((h * maxDim) / w));
@@ -270,7 +333,7 @@ export function prepareOcrPayloadImage(
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return safeResolve(dataUrl);
 
-        ctx.drawImage(img, 0, 0, w, h);
+        ctx.drawImage(img, 0, 0, srcW, srcH, 0, 0, w, h);
         if (shouldEnhance) {
           const imgData = ctx.getImageData(0, 0, w, h);
           const q = analyzeRgbaQuality(imgData.data);

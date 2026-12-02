@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { GeminiService, parseOcrReadingNumber } from './gemini.service';
+import { GeminiService, parseOcrReadingNumber, reconcileExtraRedDigits } from './gemini.service';
 
 describe('OCR - parseOcrReadingNumber', () => {
   it('deve converter número com ponto em inteiro unificado (ex: 456.567 -> 456567)', () => {
@@ -197,5 +197,27 @@ describe('GeminiService - Pipeline OCR e Tratamento de Erros', () => {
     expect(res.success).toBe(true);
     expect(res.reading).toBe(1858);
     expect(res.detectedDigits).toBe('1858');
+  });
+
+  it('reconcileExtraRedDigits corrige automaticamente dígitos vermelhos extras em gás e água com base na leitura anterior', () => {
+    // Gás BK-G10: leu 1354644 (1 dígito vermelho extra) quando anterior era 135400
+    const gasFix = reconcileExtraRedDigits(1354644, 'gas', { previousReading: 135400, expectedIntDigits: 6 });
+    expect(gasFix.adjusted).toBe(true);
+    expect(gasFix.reading).toBe(135464);
+
+    // Água Actaris: leu 185822 (2 dígitos vermelhos extras) quando anterior era 1850
+    const waterFix = reconcileExtraRedDigits(185822, 'agua', { previousReading: 1850, expectedIntDigits: 4 });
+    expect(waterFix.adjusted).toBe(true);
+    expect(waterFix.reading).toBe(1858);
+
+    // Leitura normal não sofre alteração
+    const normal = reconcileExtraRedDigits(1858, 'agua', { previousReading: 1850, expectedIntDigits: 4 });
+    expect(normal.adjusted).toBe(false);
+    expect(normal.reading).toBe(1858);
+
+    // Energia elétrica (luz) nunca é truncada
+    const electric = reconcileExtraRedDigits(456567, 'luz', { previousReading: 4500, expectedIntDigits: 4 });
+    expect(electric.adjusted).toBe(false);
+    expect(electric.reading).toBe(456567);
   });
 });

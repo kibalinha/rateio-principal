@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { analyzeRgbaQuality, enhanceRgbaForOcr } from './ocr-image-processor';
+import { analyzeRgbaQuality, computeLaplacianSharpness, enhanceRgbaForOcr } from './ocr-image-processor';
 
 describe('OCR Image Processor - Qualidade de Foto e Aprimoramento', () => {
   it('detecta foto muito escura (brilho baixo)', () => {
@@ -62,5 +62,35 @@ describe('OCR Image Processor - Qualidade de Foto e Aprimoramento', () => {
     // 80 deve esticar perto de 0 e 120 perto de 255
     expect(flatPixels[0]).toBe(0);
     expect(flatPixels[4]).toBe(255);
+  });
+
+  it('detecta foto borrada (baixa nitidez Laplaciana) vs foto nítida', () => {
+    const w = 20;
+    const h = 20;
+    // Foto uniforme/borrada (gradiente quase zero)
+    const blurry = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < blurry.length; i += 4) {
+      blurry[i] = 128;
+      blurry[i + 1] = 128;
+      blurry[i + 2] = 128;
+      blurry[i + 3] = 255;
+    }
+    const sharp = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const val = (x + y) % 2 === 0 ? 20 : 230;
+        sharp[idx] = val;
+        sharp[idx + 1] = val;
+        sharp[idx + 2] = val;
+        sharp[idx + 3] = 255;
+      }
+    }
+
+    expect(computeLaplacianSharpness(blurry, w, h)).toBe(0);
+    expect(computeLaplacianSharpness(sharp, w, h)).toBeGreaterThan(50);
+    const blurryReport = analyzeRgbaQuality(blurry, w, h);
+    expect(blurryReport.isBlurry).toBe(true);
+    expect(blurryReport.warningMessage).toContain('foco');
   });
 });

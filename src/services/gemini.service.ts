@@ -515,8 +515,18 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
       const isFallback = i > 0;
       const result = await this.runProviderOcr(provider, cleanBase64, mimeType, utilityType, isFallback, context);
       if (result.success && result.reading !== null) {
-        console.log(`[OCR Pipeline] Leitura ${result.reading} extraída via ${result.modelName}.`);
-        return result;
+        const reconciled = reconcileExtraRedDigits(result.reading, utilityType, context);
+        const finalResult: MeterOcrResult = reconciled.adjusted
+          ? {
+              ...result,
+              reading: reconciled.reading,
+              detectedDigits: String(reconciled.reading),
+              confidence: 'medium',
+              explanation: reconciled.note || result.explanation
+            }
+          : result;
+        console.log(`[OCR Pipeline] Leitura ${finalResult.reading} extraída via ${finalResult.modelName}.`);
+        return finalResult;
       }
       lastResult = result;
     }
@@ -914,4 +924,41 @@ export function parseOcrReadingNumber(rawVal: unknown, detectedDigits?: unknown)
   }
 
   return null;
+}
+
+/**
+ * Pós-validação determinística para água e gás:
+ * Se o OCR acidentalmente concatenou 1, 2 ou 3 dígitos vermelhos decimais à direita
+ * (ex: leu 1354644 quando o mês anterior era 135400, ou 185822 quando era 1850),
+ * trunca os dígitos decimais extras quando o valor ajustado fica exatamente na faixa esperada.
+ */
+export function reconcileExtraRedDigits(
+  reading: number,
+  utilityType: string,
+  context?: OcrReadingContext | null
+): { reading: number; adjusted: boolean; note?: string } {
+  if (utilityType !== 'agua' && utilityType !== 'gas') {
+    return { reading, adjusted: false };
+  }
+  const prev = context?.previousReading;
+  if (typeof prev !== 'number' || !Number.isFinite(prev) || prev < 10) {
+    return { reading, adjusted: false };
+  }
+  if (!Number.isFinite(reading) || reading <= prev * 5) {
+    return { reading, adjusted: false };
+  }
+
+  const maxExpected = Math.max(prev * 2.5, prev + 500);
+  for (const [digits, divisor] of [[1, 10], [2, 100], [3, 1000]] as const) {
+    const candidate = Math.floor(reading / divisor);
+    if (candidate >= prev && candidate <= maxExpected) {
+      return {
+        reading: candidate,
+        adjusted: true,
+        note: `Ajuste automático: ${digits} dígito(s) decimal(is) vermelho(s) removido(s) (${reading} → ${candidate}, anterior: ${prev}).`
+      };
+    }
+  }
+
+  return { reading, adjusted: false };
 }
