@@ -1535,8 +1535,8 @@ export class BillCalculatorFacade {
     this.ocrPhotoFacade.closeAiKeyModal();
   }
 
-  runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini' | 'openrouter') {
-    return this.ocrPhotoFacade.runOcrOnPhoto(storeId, forceProvider);
+  runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini' | 'openrouter', customImageDataUrl?: string) {
+    return this.ocrPhotoFacade.runOcrOnPhoto(storeId, forceProvider, customImageDataUrl);
   }
 
   retryOcrWithOtherEngine(storeId: string) {

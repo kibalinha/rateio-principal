@@ -4,7 +4,12 @@
 
 const GROQ_MODELS = new Set(['qwen/qwen3.8-27b', 'llama-3.3-70b-versatile']);
 const GEMINI_MODELS = new Set(['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.8-flash']);
-const OPENROUTER_MODELS = new Set(['openrouter/free']);
+const OPENROUTER_MODELS = new Set([
+  'openrouter/free',
+  'google/gemma-3-27b-it:free',
+  'qwen/qwen2.5-vl-72b-instruct:free',
+  'meta-llama/llama-3.2-11b-vision-instruct:free'
+]);
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 

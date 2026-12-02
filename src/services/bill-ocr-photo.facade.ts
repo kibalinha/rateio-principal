@@ -637,13 +637,14 @@ export class BillOcrPhotoFacade implements OnDestroy {
 
   // --- SINGLE PHOTO OCR ---
 
-  async runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini' | 'openrouter'): Promise<void> {
+  async runOcrOnPhoto(storeId: string, forceProvider?: 'auto' | 'qwen' | 'gemini' | 'openrouter', customImageDataUrl?: string): Promise<void> {
     if (!this.host) return;
     const effectiveProvider: 'qwen' | 'gemini' | 'openrouter' | undefined = forceProvider === 'auto' ? undefined : forceProvider;
     const type = this.host.getUtilityType();
     const month = this.host.getSelectedMonth();
     const photo = this.meterPhotos()[storeId];
     if (!photo) return;
+    const imageToProcess = customImageDataUrl || photo.photoDataUrl;
 
     if (!this.geminiService.hasConfiguredApiKey()) {
       await this.ensureApiKeysFromCloud();
@@ -677,13 +678,13 @@ export class BillOcrPhotoFacade implements OnDestroy {
       // Se não forçar provedor estrito, executa com dupla checagem (consenso)
       const ocrResult = effectiveProvider
         ? await this.geminiService.extractMeterReading(
-            photo.photoDataUrl,
+            imageToProcess,
             type,
             effectiveProvider,
             ocrCtx
           )
         : await this.geminiService.extractWithDualCheck(
-            photo.photoDataUrl,
+            imageToProcess,
             type,
             ocrCtx
           );

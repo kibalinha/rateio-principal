@@ -220,4 +220,34 @@ describe('GeminiService - Pipeline OCR e Tratamento de Erros', () => {
     expect(electric.adjusted).toBe(false);
     expect(electric.reading).toBe(456567);
   });
+
+  it('extractWithOpenRouter aciona modelo Vision explícito quando openrouter/free não retorna leitura válida', async () => {
+    const requestedModels: string[] = [];
+    globalThis.fetch = vi.fn(async (_url: any, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      requestedModels.push(body.model);
+      if (body.model === 'openrouter/free') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ choices: [{ message: { content: 'Não consigo ver imagens.' } }] })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '{"blackDigits":"135464","redDigits":"48","reading":135464,"confidence":"high"}' } }]
+        })
+      };
+    }) as any;
+
+    const svc = new GeminiService();
+    const res = await svc.extractWithOpenRouter('AAAA', 'image/jpeg', 'gas', false);
+
+    expect(requestedModels).toEqual(['openrouter/free', 'google/gemma-3-27b-it:free']);
+    expect(res.success).toBe(true);
+    expect(res.reading).toBe(135464);
+    expect(res.provider).toBe('openrouter');
+  });
 });

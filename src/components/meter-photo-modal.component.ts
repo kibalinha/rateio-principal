@@ -1,11 +1,13 @@
 import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule, DatePipe, UpperCasePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { MeterPhotoRecord } from '../models';
+import { cropImageRegion } from '../services/ocr-image-processor';
 
 @Component({
   selector: 'app-meter-photo-modal',
   standalone: true,
-  imports: [CommonModule, DatePipe, UpperCasePipe],
+  imports: [CommonModule, FormsModule, DatePipe, UpperCasePipe],
   template: `
     @if (isOpen && photo) {
       <div class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-fade-in">
@@ -42,9 +44,26 @@ import { MeterPhotoRecord } from '../models';
 
           <!-- Photo Canvas / Image Display -->
           <div class="flex-1 bg-slate-950 flex items-center justify-center overflow-hidden relative min-h-[260px] max-h-[58vh]">
-            <img [src]="photo.photoDataUrl" 
-                 alt="Foto do Medidor" 
-                 class="max-w-full max-h-[58vh] object-contain select-none">
+            <div class="relative inline-flex items-center justify-center max-w-full max-h-[58vh]">
+              <img [src]="photo.photoDataUrl" 
+                   alt="Foto do Medidor" 
+                   class="block max-w-full max-h-[58vh] object-contain select-none">
+
+              <!-- Mira visual de recorte do visor (quando modo recorte ativo) -->
+              @if (cropMode) {
+                <div class="absolute inset-0 pointer-events-none z-20">
+                  <div class="absolute border-2 border-cyan-400 bg-cyan-400/10 shadow-[0_0_0_9999px_rgba(2,6,23,0.62)] rounded-md transition-all duration-75"
+                       [style.left.%]="cropX"
+                       [style.top.%]="cropY"
+                       [style.width.%]="cropW"
+                       [style.height.%]="cropH">
+                    <span class="absolute -top-5 left-1 bg-cyan-500 text-slate-950 text-[9px] font-black px-1.5 py-0.2 rounded uppercase tracking-wider">
+                      Área do Visor p/ OCR
+                    </span>
+                  </div>
+                </div>
+              }
+            </div>
             
             <!-- AI Laser Scanner Line & Vision Grid overlay during OCR processing -->
             @if (isReadingOcr === photo.storeId) {
@@ -175,6 +194,42 @@ import { MeterPhotoRecord } from '../models';
                     <span>⚡ Qwen</span>
                   </button>
                 </div>
+
+                <!-- Recorte Rápido do Visor p/ OCR de Alta Precisão -->
+                <div class="pt-0.5">
+                  @if (!cropMode) {
+                    <button type="button"
+                      (click)="cropMode = true"
+                      [disabled]="isReadingOcr === photo.storeId"
+                      class="w-full py-1.5 px-2.5 bg-cyan-50 dark:bg-cyan-950/40 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-800 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-800 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      title="Recorte apenas a janela dos dígitos para eliminar ruído (nº de série, ponteiros) e economizar tokens">
+                      <span>🎯 Recortar Visor para OCR Preciso</span>
+                    </button>
+                  } @else {
+                    <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-cyan-400/60 space-y-2 text-[11px]">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-cyan-800 dark:text-cyan-300">🎯 Enquadre apenas os dígitos do visor</span>
+                        <button type="button" (click)="cropMode = false" class="text-slate-500 hover:text-slate-800 dark:hover:text-white font-bold cursor-pointer">Cancelar</button>
+                      </div>
+                      <div class="grid grid-cols-2 gap-2">
+                        <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                          <span>Posição Vertical ({{ cropY }}%)</span>
+                          <input type="range" min="0" max="75" [(ngModel)]="cropY" class="accent-cyan-500 cursor-pointer">
+                        </label>
+                        <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                          <span>Altura da Janela ({{ cropH }}%)</span>
+                          <input type="range" min="15" max="60" [(ngModel)]="cropH" class="accent-cyan-500 cursor-pointer">
+                        </label>
+                      </div>
+                      <button type="button"
+                        (click)="runCroppedOcr()"
+                        [disabled]="isReadingOcr === photo.storeId || isCropping"
+                        class="w-full py-2 px-3 bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-colors">
+                        <span>🎯 Ler Área Recortada com IA</span>
+                      </button>
+                    </div>
+                  }
+                </div>
               </div>
             }
 
@@ -267,23 +322,52 @@ export class MeterPhotoModalComponent implements OnChanges {
   @Output() close = new EventEmitter<void>();
   @Output() download = new EventEmitter<MeterPhotoRecord>();
   @Output() syncPhoto = new EventEmitter<MeterPhotoRecord>();
-  @Output() runOcr = new EventEmitter<{ storeId: string; provider: 'auto' | 'qwen' | 'gemini' | 'openrouter' }>();
+  @Output() runOcr = new EventEmitter<{ storeId: string; provider: 'auto' | 'qwen' | 'gemini' | 'openrouter'; customImageDataUrl?: string }>();
   @Output() openVoucher = new EventEmitter<string>();
   @Output() replacePhoto = new EventEmitter<{ event: Event; photo: MeterPhotoRecord }>();
   @Output() deletePhoto = new EventEmitter<MeterPhotoRecord>();
   @Output() dismissFeedback = new EventEmitter<string>();
 
   isConfirmingDelete = false;
+  cropMode = false;
+  isCropping = false;
+  cropX = 8;
+  cropY = 22;
+  cropW = 84;
+  cropH = 28;
 
   ngOnChanges(changes: SimpleChanges) {
     if (changes['isOpen'] || changes['photo']) {
       this.isConfirmingDelete = false;
+      this.cropMode = false;
     }
   }
 
   onClose() {
     this.isConfirmingDelete = false;
+    this.cropMode = false;
     this.close.emit();
+  }
+
+  async runCroppedOcr() {
+    if (!this.photo || this.isCropping) return;
+    this.isCropping = true;
+    try {
+      const cropped = await cropImageRegion(this.photo.photoDataUrl, {
+        xPct: this.cropX,
+        yPct: this.cropY,
+        wPct: this.cropW,
+        hPct: this.cropH
+      });
+      this.cropMode = false;
+      this.runOcr.emit({
+        storeId: this.photo.storeId,
+        provider: 'auto',
+        customImageDataUrl: cropped
+      });
+    } finally {
+      this.isCropping = false;
+    }
   }
 
   onDeletePhoto() {

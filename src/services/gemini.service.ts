@@ -21,6 +21,7 @@ const AI_PROXY_URL = '/api/ai';
 const GEMINI_OCR_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_MAPPING_MODEL = 'gemini-3.5-flash-lite';
 const OPENROUTER_OCR_MODEL = 'openrouter/free';
+const OPENROUTER_VISION_FALLBACK_MODEL = 'google/gemma-3-27b-it:free';
 const GROQ_OCR_MODEL = 'qwen/qwen3.8-27b';
 
 /**
@@ -655,7 +656,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   }
 
   /**
-   * Extração de medidor com OpenRouter (roteador openrouter/free)
+   * Extração de medidor com OpenRouter (roteador openrouter/free + fallback Vision explícito)
    */
   async extractWithOpenRouter(
     cleanBase64: string,
@@ -667,46 +668,58 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
     const prompt = this.buildCompactOcrPrompt(utilityType, context);
     const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
     const modelLabel = isFallback ? 'OpenRouter Free (Fallback)' : 'OpenRouter Free';
+    const modelsToTry = [OPENROUTER_OCR_MODEL, OPENROUTER_VISION_FALLBACK_MODEL];
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 22000);
+    let lastError = 'Falha ao processar com OpenRouter Free.';
+    for (let m = 0; m < modelsToTry.length; m++) {
+      const targetModel = modelsToTry[m];
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 22000);
+      try {
+        const data = await this.callOpenRouter(targetModel, {
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: dataUrl } }
+              ]
+            }
+          ],
+          temperature: 0,
+          max_tokens: 350
+        }, controller.signal);
 
-    try {
-      const data = await this.callOpenRouter(OPENROUTER_OCR_MODEL, {
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: dataUrl } }
-            ]
-          }
-        ],
-        temperature: 0,
-        max_tokens: 350
-      }, controller.signal);
-
-      const content = data.choices?.[0]?.message?.content || '{}';
-      const parsed = this.parseOcrModelOutput(content, 'openrouter', modelLabel, isFallback);
-      if (!parsed.success) {
-        this.sanitizer.safeLog('warn', 'OCR OpenRouter', 'OpenRouter Free não retornou leitura válida:', content.slice(0, 200));
+        const content = data.choices?.[0]?.message?.content || '{}';
+        const label = m === 0 ? modelLabel : `OpenRouter Vision (${targetModel.split('/')[1]})`;
+        const parsed = this.parseOcrModelOutput(content, 'openrouter', label, isFallback || m > 0);
+        if (parsed.success && parsed.reading !== null) {
+          return parsed;
+        }
+        this.sanitizer.safeLog('warn', 'OCR OpenRouter', `${targetModel} não retornou leitura válida:`, content.slice(0, 200));
+        lastError = parsed.error || lastError;
+      } catch (error: unknown) {
+        const sanitizedErr = this.sanitizer.sanitizeError(error);
+        this.sanitizer.safeLog('warn', 'OCR OpenRouter', `Falha na chamada ao ${targetModel}:`, sanitizedErr);
+        lastError = sanitizedErr || lastError;
+        // Se foi erro de autenticação/rate-limit global (401/402/403/429), não insiste no 2º modelo OpenRouter
+        if (/\b(401|402|403|429)\b/.test(sanitizedErr)) {
+          break;
+        }
+      } finally {
+        clearTimeout(timeout);
       }
-      return parsed;
-    } catch (error: unknown) {
-      const sanitizedErr = this.sanitizer.sanitizeError(error);
-      this.sanitizer.safeLog('warn', 'OCR OpenRouter', 'Falha na chamada ao OpenRouter Free:', sanitizedErr);
-      return {
-        success: false,
-        reading: null,
-        confidence: 'low',
-        error: sanitizedErr || 'Falha ao processar com OpenRouter Free.',
-        provider: 'openrouter',
-        modelName: modelLabel,
-        fallbackUsed: isFallback
-      };
-    } finally {
-      clearTimeout(timeout);
     }
+
+    return {
+      success: false,
+      reading: null,
+      confidence: 'low',
+      error: lastError,
+      provider: 'openrouter',
+      modelName: modelLabel,
+      fallbackUsed: isFallback
+    };
   }
 
   /**

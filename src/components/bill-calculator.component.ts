@@ -355,7 +355,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (close)="facade.closePhotoViewer()"
         (download)="facade.downloadActivePhoto()"
         (syncPhoto)="facade.syncSinglePhoto($event)"
-        (runOcr)="facade.runOcrOnPhoto($event.storeId, $event.provider === 'auto' ? undefined : $event.provider)"
+        (runOcr)="facade.runOcrOnPhoto($event.storeId, $event.provider === 'auto' ? undefined : $event.provider, $event.customImageDataUrl)"
         (openVoucher)="facade.openStoreVoucherByStoreId($event)"
         (replacePhoto)="facade.onPhotoCaptured($event.event, $event.photo.storeId, $event.photo.storeName, $event.photo.luc, $event.photo.readingValue)"
         (deletePhoto)="facade.removePhoto($event.storeId)"

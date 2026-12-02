@@ -354,3 +354,102 @@ export function prepareOcrPayloadImage(
     img.src = dataUrl;
   });
 }
+
+export interface NormalizedCropRect {
+  xPct: number; // 0..100
+  yPct: number; // 0..100
+  wPct: number; // 10..100
+  hPct: number; // 10..100
+}
+
+/**
+ * Recorta uma região específica da foto do medidor (apenas a janela dos dígitos)
+ * para enviar ao OCR sem ruído externo (números de série, ponteiros, etiquetas).
+ */
+export function cropImageRegion(
+  imageSrc: string,
+  rect: NormalizedCropRect,
+  quality: number = 0.85
+): Promise<string> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof Image === 'undefined' || !imageSrc) {
+      return resolve(imageSrc);
+    }
+
+    let finished = false;
+    const img = new Image();
+    if (imageSrc.startsWith('http://') || imageSrc.startsWith('https://')) {
+      img.crossOrigin = 'anonymous';
+    }
+    let canvas: HTMLCanvasElement | null = null;
+
+    const releaseMemory = () => {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas = null;
+      }
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+    };
+
+    const safeResolve = (out: string) => {
+      if (!finished) {
+        finished = true;
+        clearTimeout(timeout);
+        releaseMemory();
+        resolve(out);
+      }
+    };
+
+    const timeout = setTimeout(() => safeResolve(imageSrc), 2500);
+
+    img.onload = () => {
+      if (finished) return;
+      try {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        if (!iw || !ih) return safeResolve(imageSrc);
+
+        const xPct = Math.min(90, Math.max(0, rect.xPct));
+        const yPct = Math.min(90, Math.max(0, rect.yPct));
+        const wPct = Math.min(100 - xPct, Math.max(10, rect.wPct));
+        const hPct = Math.min(100 - yPct, Math.max(10, rect.hPct));
+
+        const sx = Math.round((xPct / 100) * iw);
+        const sy = Math.round((yPct / 100) * ih);
+        const sw = Math.max(32, Math.round((wPct / 100) * iw));
+        const sh = Math.max(32, Math.round((hPct / 100) * ih));
+
+        const maxOut = 768;
+        let outW = sw;
+        let outH = sh;
+        if (outW > maxOut || outH > maxOut) {
+          if (outW > outH) {
+            outH = Math.max(1, Math.round((outH * maxOut) / outW));
+            outW = maxOut;
+          } else {
+            outW = Math.max(1, Math.round((outW * maxOut) / outH));
+            outH = maxOut;
+          }
+        }
+
+        canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return safeResolve(imageSrc);
+
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+        const out = canvas.toDataURL('image/jpeg', quality);
+        safeResolve(out && out.length > 32 ? out : imageSrc);
+      } catch {
+        safeResolve(imageSrc);
+      }
+    };
+
+    img.onerror = () => safeResolve(imageSrc);
+    img.src = imageSrc;
+  });
+}
