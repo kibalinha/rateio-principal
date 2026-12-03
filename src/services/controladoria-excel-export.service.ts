@@ -139,12 +139,49 @@ function setCellString(sheetData: Element, doc: Document, colIndex: number, rowN
   cell.appendChild(is);
 }
 
-function setCellFormula(sheetData: Element, doc: Document, colIndex: number, rowNum: number, formula: string): void {
+function setCellFormula(
+  sheetData: Element,
+  doc: Document,
+  colIndex: number,
+  rowNum: number,
+  formula: string,
+  cachedValue?: number | string | null
+): void {
   const cell = findOrCreateCell(sheetData, doc, colIndex, rowNum);
   clearCellContent(cell);
   const f = doc.createElementNS(SPREADSHEET_NS, 'f');
   f.textContent = formula.startsWith('=') ? formula.slice(1) : formula;
   cell.appendChild(f);
+  if (cachedValue !== undefined && cachedValue !== null) {
+    if (typeof cachedValue === 'string') {
+      cell.setAttribute('t', 'str');
+    }
+    const v = doc.createElementNS(SPREADSHEET_NS, 'v');
+    v.textContent = String(cachedValue);
+    cell.appendChild(v);
+  }
+}
+
+function setFormulaCachedValue(
+  sheetData: Element,
+  doc: Document,
+  colIndex: number,
+  rowNum: number,
+  cachedValue: number | string
+): void {
+  const cell = findOrCreateCell(sheetData, doc, colIndex, rowNum);
+  const fEl = cell.getElementsByTagName('f')[0];
+  if (!fEl) return;
+  const oldV = cell.getElementsByTagName('v')[0];
+  if (oldV) cell.removeChild(oldV);
+  if (typeof cachedValue === 'string') {
+    cell.setAttribute('t', 'str');
+  } else {
+    cell.removeAttribute('t');
+  }
+  const v = doc.createElementNS(SPREADSHEET_NS, 'v');
+  v.textContent = String(cachedValue);
+  cell.appendChild(v);
 }
 
 function clearCachedFormulaValuesInRange(sheetData: Element, minCol: number, maxCol: number, minRow: number, maxRow: number): void {
@@ -268,7 +305,8 @@ export class ControladoriaExcelExportService {
       storesByNormLuc,
       params.bills,
       2027,
-      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      doc2026
     );
 
     const serializer = new XMLSerializer();
@@ -466,13 +504,31 @@ export class ControladoriaExcelExportService {
     }
   }
 
+  private getCellNumericValue(doc: Document, colIndex: number, rowNum: number): number {
+    const sheetData = doc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) return 0;
+    const ref = `${colIndexToLetter(colIndex)}${rowNum}`;
+    for (const row of Array.from(sheetData.children)) {
+      if (parseInt(row.getAttribute('r') ?? '0', 10) !== rowNum) continue;
+      for (const cell of Array.from(row.children)) {
+        if (cell.getAttribute('r') === ref) {
+          const v = cell.getElementsByTagName('v')[0]?.textContent;
+          const n = Number(v);
+          return Number.isFinite(n) ? n : 0;
+        }
+      }
+    }
+    return 0;
+  }
+
   private applyMonthsToSheet(
     doc: Document,
     rows: ParsedStoreRow[],
     storesByNormLuc: Map<string, Store>,
     bills: Record<string, BillData>,
     year: number,
-    monthIndices: number[]
+    monthIndices: number[],
+    prevYearDoc?: Document
   ): void {
     const sheetData = doc.getElementsByTagName('sheetData')[0];
     if (!sheetData) return;
@@ -490,6 +546,8 @@ export class ControladoriaExcelExportService {
       const { valorConta, enviroTools, fluxoCaixa } = extractBillCostBreakdown(bill);
       const totalCons = parsePtBrNumber(bill.consumptionInput);
       const acCons = parsePtBrNumber(bill.acInput);
+      const custoTotal = valorConta + enviroTools + fluxoCaixa;
+      const unitPrice = totalCons > 0 ? custoTotal / totalCons : 0;
 
       // Header inputs
       setCellNumber(sheetData, doc, base + 7, 2, valorConta);
@@ -498,57 +556,132 @@ export class ControladoriaExcelExportService {
       setCellNumber(sheetData, doc, base + 7, 6, totalCons);
       setCellNumber(sheetData, doc, base + 7, 16, acCons);
 
-      // Store readings
-      for (const row of rows) {
-        if (!row.normLuc) continue;
-        const store = storesByNormLuc.get(row.normLuc);
-        if (!store) continue;
+      // Primeira passada: preenche leituras e calcula consumo + custo base de cada loja
+      const rowConsMap = new Map<number, number>();
+      let sumMedicoes = 0;
+      let centroEventosM3 = 0;
 
-        const rCurr = normalizeStoreReading(bill.readings?.[store.id]);
-        const rPrev = prevBill ? normalizeStoreReading(prevBill.readings?.[store.id]) : null;
+      for (const row of rows) {
+        const isCentroEventos = row.rowNum === 110 || row.name.toUpperCase() === CENTRO_EVENTOS_NAME;
+        const store = row.normLuc ? storesByNormLuc.get(row.normLuc) : undefined;
+
+        const rCurr = store ? normalizeStoreReading(bill.readings?.[store.id]) : null;
+        const rPrev = store && prevBill ? normalizeStoreReading(prevBill.readings?.[store.id]) : null;
 
         const readCell = findOrCreateCell(sheetData, doc, base, row.rowNum);
         const virtCell = findOrCreateCell(sheetData, doc, base + 1, row.rowNum);
         const adjCell = findOrCreateCell(sheetData, doc, base + 2, row.rowNum);
 
-        if (!rCurr) {
-          clearCellContent(readCell);
-          clearCellContent(virtCell);
-          clearCellContent(adjCell);
-          continue;
-        }
+        let rowCons = 0;
+        let hasReading = false;
 
-        const cons = Number(rCurr.calculatedConsumption ?? 0);
-        const reading = rCurr.reading !== undefined && rCurr.reading !== null ? Number(rCurr.reading) : null;
-        const virt = rCurr.virtual !== undefined && rCurr.virtual !== null ? Number(rCurr.virtual) : null;
-        const adj = rCurr.adjustment !== undefined && Number(rCurr.adjustment) !== 1 ? Number(rCurr.adjustment) : null;
+        if (rCurr) {
+          const cons = Number(rCurr.calculatedConsumption ?? 0);
+          const reading = rCurr.reading !== undefined && rCurr.reading !== null ? Number(rCurr.reading) : null;
+          const virt = rCurr.virtual !== undefined && rCurr.virtual !== null ? Number(rCurr.virtual) : null;
+          const adj = rCurr.adjustment !== undefined && Number(rCurr.adjustment) !== 1 ? Number(rCurr.adjustment) : null;
 
-        if (reading !== null && (reading > 0 || cons > 0 || virt !== null)) {
-          setCellNumber(sheetData, doc, base, row.rowNum, reading);
-          if (virt !== null) {
-            setCellNumber(sheetData, doc, base + 1, row.rowNum, virt);
-          } else {
-            const prevRead = rPrev?.reading !== undefined && rPrev?.reading !== null ? Number(rPrev.reading) : 0;
-            const expectedDiff = (reading - prevRead) * (adj ?? 1);
-            if (Math.abs(expectedDiff - cons) > 0.001) {
-              setCellNumber(sheetData, doc, base + 1, row.rowNum, cons);
+          if (reading !== null && (reading > 0 || cons > 0 || virt !== null)) {
+            hasReading = true;
+            setCellNumber(sheetData, doc, base, row.rowNum, reading);
+            if (virt !== null) {
+              setCellNumber(sheetData, doc, base + 1, row.rowNum, virt);
+              rowCons = virt;
             } else {
-              clearCellContent(virtCell);
+              const prevRead = rPrev?.reading !== undefined && rPrev?.reading !== null
+                ? Number(rPrev.reading)
+                : this.getCellNumericValue(m === 0 && prevYearDoc ? prevYearDoc : doc, m === 0 ? monthBaseCol(11) : monthBaseCol(m - 1), row.rowNum);
+              const expectedDiff = (reading - prevRead) * (adj ?? 1);
+              if (Math.abs(expectedDiff - cons) > 0.001) {
+                setCellNumber(sheetData, doc, base + 1, row.rowNum, cons);
+                rowCons = cons;
+              } else {
+                clearCellContent(virtCell);
+                rowCons = expectedDiff;
+              }
             }
-          }
-          if (adj !== null) {
-            setCellNumber(sheetData, doc, base + 2, row.rowNum, adj);
+            if (adj !== null) {
+              setCellNumber(sheetData, doc, base + 2, row.rowNum, adj);
+            } else {
+              clearCellContent(adjCell);
+            }
           } else {
+            clearCellContent(readCell);
+            clearCellContent(virtCell);
             clearCellContent(adjCell);
           }
-        } else {
+        } else if (store) {
           clearCellContent(readCell);
           clearCellContent(virtCell);
           clearCellContent(adjCell);
+        } else {
+          // Linha sem loja correspondente no sistema: lê valor já existente na planilha (ex: Nov preservado)
+          const existingRead = readCell.getElementsByTagName('v')[0]?.textContent;
+          if (existingRead !== undefined && existingRead !== '') {
+            hasReading = true;
+            rowCons = this.getCellNumericValue(doc, base + 3, row.rowNum);
+          }
+        }
+
+        if (hasReading) {
+          rowConsMap.set(row.rowNum, rowCons);
+          sumMedicoes += rowCons;
+          if (isCentroEventos) centroEventosM3 += rowCons;
+          setFormulaCachedValue(sheetData, doc, base + 3, row.rowNum, rowCons);
+        } else {
+          setFormulaCachedValue(sheetData, doc, base + 3, row.rowNum, '');
         }
       }
 
-      clearCachedFormulaValuesInRange(sheetData, base, base + 7, 2, LAST_STORE_ROW);
+      const incorridosM3 = sumMedicoes - centroEventosM3;
+      let sumTotRS = 0;
+      let centroEventosTotRS = 0;
+
+      // Segunda passada: grava valores em cache de Custo R$, Rec. Fluxo, Custo total R$ e Var (%)
+      for (const row of rows) {
+        const isCentroEventos = row.rowNum === 110 || row.name.toUpperCase() === CENTRO_EVENTOS_NAME;
+        const rowCons = rowConsMap.get(row.rowNum) ?? 0;
+        const custoRS = Math.round(rowCons * unitPrice * 100) / 100;
+        const recFluxo = incorridosM3 > 0 ? (fluxoCaixa / incorridosM3) * rowCons : 0;
+        const totRS = custoRS + recFluxo;
+
+        sumTotRS += totRS;
+        if (isCentroEventos) centroEventosTotRS += totRS;
+
+        setFormulaCachedValue(sheetData, doc, base + 5, row.rowNum, custoRS);
+        setFormulaCachedValue(sheetData, doc, base + 6, row.rowNum, recFluxo);
+        setFormulaCachedValue(sheetData, doc, base + 7, row.rowNum, totRS);
+
+        const prevTotRS = this.getCellNumericValue(
+          m === 0 && prevYearDoc ? prevYearDoc : doc,
+          m === 0 ? monthBaseCol(11) + 7 : monthBaseCol(m - 1) + 7,
+          row.rowNum
+        );
+        if (totRS === 0 && prevTotRS === 0) {
+          setFormulaCachedValue(sheetData, doc, base + 4, row.rowNum, 0);
+        } else if (prevTotRS === 0) {
+          setFormulaCachedValue(sheetData, doc, base + 4, row.rowNum, 'N.Cons.');
+        } else {
+          setFormulaCachedValue(sheetData, doc, base + 4, row.rowNum, totRS / prevTotRS - 1);
+        }
+      }
+
+      // Grava valores em cache do cabeçalho resumo (linhas 5, 7, 9, 10, 11..15, 17..19)
+      const incorridosRS = sumTotRS - centroEventosTotRS;
+      const commonM3 = totalCons - acCons - incorridosM3;
+      setFormulaCachedValue(sheetData, doc, base + 7, 5, custoTotal);
+      setFormulaCachedValue(sheetData, doc, base + 7, 7, unitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 7, 9, unitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 7, 10, sumMedicoes);
+      setFormulaCachedValue(sheetData, doc, base + 7, 11, commonM3 * unitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 7, 12, totalCons > 0 ? commonM3 / totalCons : 0);
+      setFormulaCachedValue(sheetData, doc, base + 7, 13, commonM3);
+      setFormulaCachedValue(sheetData, doc, base + 1, 13, custoTotal > 0 ? incorridosRS / custoTotal : 0);
+      setFormulaCachedValue(sheetData, doc, base + 7, 14, acCons * unitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 7, 15, totalCons > 0 ? acCons / totalCons : 0);
+      setFormulaCachedValue(sheetData, doc, base + 7, 17, incorridosRS);
+      setFormulaCachedValue(sheetData, doc, base + 7, 18, totalCons > 0 ? incorridosM3 / totalCons : 0);
+      setFormulaCachedValue(sheetData, doc, base + 7, 19, incorridosM3);
     }
   }
 
