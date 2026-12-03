@@ -202,10 +202,10 @@ export class InteractiveHtmlExportService {
     const storeComparison = this.buildStoreComparison(snapshot.tableData);
 
     const utilMeta = snapshot.utilityType === 'luz'
-      ? { label: 'Energia Elétrica', unit: 'kWh', accent: '#d97706', accentSoft: '#fef3c7', badge: '⚡' }
+      ? { label: 'Energia Elétrica', unit: 'kWh', accent: '#f59e0b', accentSoft: 'rgba(245, 158, 11, 0.16)', badge: '⚡' }
       : snapshot.utilityType === 'agua'
-        ? { label: 'Água & Esgoto', unit: 'm³', accent: '#0284c7', accentSoft: '#e0f2fe', badge: '💧' }
-        : { label: 'Gás GLP', unit: 'm³', accent: '#ea580c', accentSoft: '#ffedd5', badge: '🔥' };
+        ? { label: 'Água & Esgoto', unit: 'm³', accent: '#38bdf8', accentSoft: 'rgba(56, 189, 248, 0.16)', badge: '💧' }
+        : { label: 'Gás GLP', unit: 'm³', accent: '#fb923c', accentSoft: 'rgba(251, 146, 60, 0.16)', badge: '🔥' };
 
     const payload = {
       utilityType: snapshot.utilityType,
@@ -228,26 +228,27 @@ export class InteractiveHtmlExportService {
   <title>${escapeHtml(title)}</title>
   <style>
     :root {
-      --bg: #f8fafc;
-      --surface: #ffffff;
-      --surface-2: #f1f5f9;
-      --border: #e2e8f0;
-      --text: #0f172a;
-      --muted: #64748b;
+      color-scheme: dark;
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #263244;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
       --accent: ${utilMeta.accent};
       --accent-soft: ${utilMeta.accentSoft};
-      --up: #dc2626;
-      --up-bg: #fef2f2;
-      --down: #059669;
-      --down-bg: #ecfdf5;
-      --warn: #d97706;
-      --warn-bg: #fffbeb;
+      --up: #f87171;
+      --up-bg: rgba(248, 113, 113, 0.14);
+      --down: #34d399;
+      --down-bg: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-bg: rgba(251, 191, 36, 0.14);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg);
+      background: radial-gradient(circle at top right, rgba(30, 41, 59, 0.45), transparent 55%), var(--bg);
       color: var(--text);
       line-height: 1.45;
     }
@@ -262,21 +263,21 @@ export class InteractiveHtmlExportService {
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      box-shadow: 0 1px 3px rgba(15, 23, 42, .05);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand-icon {
       width: 44px; height: 44px; border-radius: 12px;
       background: var(--accent-soft); color: var(--accent);
       display: grid; place-items: center; font-size: 22px;
-      border: 1px solid rgba(0,0,0,.06);
+      border: 1px solid rgba(255, 255, 255, .08);
     }
     h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
     .subtitle { font-size: 13px; color: var(--muted); margin-top: 2px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .btn {
       border: 1px solid var(--border);
-      background: var(--surface);
+      background: var(--surface-2);
       color: var(--text);
       padding: 8px 14px;
       border-radius: 10px;
@@ -288,9 +289,9 @@ export class InteractiveHtmlExportService {
       gap: 6px;
       transition: all .15s;
     }
-    .btn:hover { background: var(--surface-2); }
-    .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .btn-primary:hover { filter: brightness(0.95); }
+    .btn:hover { background: #293548; }
+    .btn-primary { background: var(--accent); color: #0b1120; border-color: var(--accent); }
+    .btn-primary:hover { filter: brightness(1.08); }
 
     .kpi-grid {
       display: grid;
@@ -342,15 +343,17 @@ export class InteractiveHtmlExportService {
     }
     .search-box {
       padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--bg); color: var(--text);
       font-size: 13px; min-width: 260px; flex: 1; max-width: 380px; outline: none;
     }
+    .search-box::placeholder { color: var(--muted); }
     .search-box:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
     .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
     .filter-btn {
-      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
       padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer;
     }
-    .filter-btn.active { background: var(--text); color: #fff; border-color: var(--text); }
+    .filter-btn.active { background: var(--accent); color: #0b1120; border-color: var(--accent); }
 
     .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -364,7 +367,7 @@ export class InteractiveHtmlExportService {
     thead th:hover { color: var(--text); }
     tbody td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
     tbody td.left { text-align: left; white-space: normal; min-width: 170px; }
-    tbody tr:hover { background: #f8fafc; }
+    tbody tr:hover { background: rgba(30, 41, 59, 0.55); }
     tfoot td {
       background: var(--surface-2); font-weight: 800; padding: 10px; border-top: 2px solid var(--border);
       text-align: right; white-space: nowrap;
@@ -373,8 +376,17 @@ export class InteractiveHtmlExportService {
     .tag { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 700; margin-left: 4px; }
 
     @media print {
+      :root {
+        color-scheme: light;
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-2: #f1f5f9;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #475569;
+      }
       .actions, .controls { display: none !important; }
-      body { background: #fff; }
+      body { background: #fff; color: #0f172a; }
       .container { padding: 0; }
       .section, .header, .kpi-card { box-shadow: none; break-inside: avoid; }
     }
