@@ -86,6 +86,7 @@ export class BillCalculatorFacade {
   readonly isExportingExcel = this.billExportFacade.isExportingExcel;
   readonly isExportingZip = this.billExportFacade.isExportingZip;
   readonly isExportingControladoria = this.billExportFacade.isExportingControladoria;
+  readonly isExportingHtml = this.billExportFacade.isExportingHtml;
 
   // UI State for Mobile
   readonly isConfigOpen = signal(false);
@@ -1508,6 +1509,13 @@ export class BillCalculatorFacade {
 
   exportToExcel() {
     this.billExportFacade.exportToExcel(this.buildExportSnapshot());
+  }
+
+  exportInteractiveHtml() {
+    this.billExportFacade.exportInteractiveHtml(
+      this.buildExportSnapshot(),
+      this.historyService.getAllData()
+    );
   }
 
   async exportControladoria() {

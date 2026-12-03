@@ -79,6 +79,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [isExportingExcel]="facade.isExportingExcel()"
         [isExportingZip]="facade.isExportingZip()"
         [isExportingControladoria]="facade.isExportingControladoria()"
+        [isExportingHtml]="facade.isExportingHtml()"
         [hasTableRows]="facade.tableData().length > 0"
         [canClearMonth]="facade.activeStores().length > 0 || facade.totalBillAmount() > 0 || facade.totalConsumption() > 0 || facade.dataLoaded()"
         [activeStoresCount]="facade.activeStores().length"
@@ -94,6 +95,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (unfreezeMonth)="facade.unfreezeMonth()"
         (exportExcel)="facade.exportToExcel()"
         (exportControladoria)="facade.exportControladoria()"
+        (exportHtml)="facade.exportInteractiveHtml()"
         (exportZip)="facade.exportPackageZip()"
         (clearMonthStores)="facade.confirmClearMonthStores()"
       />
@@ -433,6 +435,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (jumpToStore)="facade.closeClosingChecklist(); facade.jumpToStoreFromAudit($event)"
         (exportExcel)="facade.exportToExcel()"
         (exportControladoria)="facade.exportControladoria()"
+        (exportHtml)="facade.exportInteractiveHtml()"
         (exportZip)="facade.exportPackageZip()"
         (freezeMonth)="facade.freezeMonthWithChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"

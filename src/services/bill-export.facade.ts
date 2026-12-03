@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { ReportExportService } from './report-export.service';
 import { IndexedDbService } from './indexed-db.service';
 import { ControladoriaExcelExportService } from './controladoria-excel-export.service';
+import { InteractiveHtmlExportService } from './interactive-html-export.service';
 import { calculateReadingDifference } from './apportionment-engine.service';
 import {
   BillData,
@@ -78,11 +79,13 @@ export class BillExportFacade {
   private exportService: ReportExportService = {} as ReportExportService;
   private indexedDb: IndexedDbService = {} as IndexedDbService;
   private controladoriaExportService: ControladoriaExcelExportService = {} as ControladoriaExcelExportService;
+  private interactiveHtmlExportService: InteractiveHtmlExportService = {} as InteractiveHtmlExportService;
 
   // --- EXPORT STATE ---
   readonly isExportingExcel = signal<boolean>(false);
   readonly isExportingZip = signal<boolean>(false);
   readonly isExportingControladoria = signal<boolean>(false);
+  readonly isExportingHtml = signal<boolean>(false);
 
   // --- STORE VOUCHER / ESPELHO DO LOJISTA STATE ---
   readonly showVoucherModal = signal<boolean>(false);
@@ -93,6 +96,7 @@ export class BillExportFacade {
       this.exportService = inject(ReportExportService);
       this.indexedDb = inject(IndexedDbService);
       this.controladoriaExportService = inject(ControladoriaExcelExportService);
+      this.interactiveHtmlExportService = inject(InteractiveHtmlExportService);
     } catch {
       // Executando fora do contexto de injeção Angular (ex.: testes unitários isolados)
     }
@@ -226,6 +230,23 @@ export class BillExportFacade {
     referenceMonth?: string
   ): Promise<boolean> {
     return this.exportControladoria('gas', bills, stores, referenceMonth);
+  }
+
+  /** Exporta um relatório HTML interativo comparando o mês selecionado com o mês anterior. */
+  exportInteractiveHtml(snapshot: BillExportSnapshot, bills: Record<string, BillData>): boolean {
+    if (this.isExportingHtml()) return false;
+    this.isExportingHtml.set(true);
+    try {
+      return this.interactiveHtmlExportService.exportComparisonHtml({ snapshot, bills });
+    } catch (err) {
+      console.error('Erro ao exportar HTML comparativo:', err);
+      if (typeof alert === 'function') {
+        alert('Erro ao gerar o HTML comparativo. Verifique o console para mais detalhes.');
+      }
+      return false;
+    } finally {
+      this.isExportingHtml.set(false);
+    }
   }
 
   /** Gera o conteúdo CSV (separado por ponto-e-vírgula pt-BR) do rateio mensal. */

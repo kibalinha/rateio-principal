@@ -262,6 +262,23 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
           </button>
         }
 
+        <!-- Botão HTML Interativo Comparativo (Luz, Água e Gás: mês selecionado vs anterior) -->
+        <button
+          type="button"
+          (click)="exportHtml.emit()"
+          [disabled]="isExportingHtml || !hasTableRows"
+          class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap border border-indigo-500/40"
+          [title]="'Gerar HTML interativo comparando ' + selectedMonth + ' com o mês anterior (' + (utilityType === 'luz' ? 'Elétrica' : utilityType === 'agua' ? 'Água' : 'Gás') + ')'">
+          @if (isExportingHtml) {
+            <span class="animate-spin text-xs">⏳</span>
+            <span>Gerando...</span>
+          } @else {
+            <span>📈</span>
+            <span class="hidden sm:inline">HTML Comparativo</span>
+            <span class="sm:hidden">HTML</span>
+          }
+        </button>
+
         <!-- Botão Exportar Pacote ZIP Completo -->
         <button
           type="button"
@@ -363,6 +380,7 @@ export class BillTopBarComponent {
   @Input({ required: true }) isExportingExcel = false;
   @Input({ required: true }) isExportingZip = false;
   @Input() isExportingControladoria = false;
+  @Input() isExportingHtml = false;
   @Input({ required: true }) hasTableRows = false;
   @Input({ required: true }) canClearMonth = false;
   @Input({ required: true }) activeStoresCount = 0;
@@ -379,6 +397,7 @@ export class BillTopBarComponent {
   @Output() unfreezeMonth = new EventEmitter<void>();
   @Output() exportExcel = new EventEmitter<void>();
   @Output() exportControladoria = new EventEmitter<void>();
+  @Output() exportHtml = new EventEmitter<void>();
   @Output() exportZip = new EventEmitter<void>();
   @Output() clearMonthStores = new EventEmitter<void>();
 }
