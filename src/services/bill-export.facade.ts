@@ -181,8 +181,9 @@ export class BillExportFacade {
     }
   }
 
-  /** Exporta a Planilha Controladoria de Água no modelo oficial (2026 + aba 2027). */
-  async exportControladoriaAgua(
+  /** Exporta a Planilha Controladoria no modelo oficial (Água ou Gás, 2026 + aba 2027). */
+  async exportControladoria(
+    utilityType: 'agua' | 'gas',
     bills: Record<string, BillData>,
     stores: Store[],
     referenceMonth?: string
@@ -190,11 +191,10 @@ export class BillExportFacade {
     if (this.isExportingControladoria()) return false;
     this.isExportingControladoria.set(true);
     try {
-      return await this.controladoriaExportService.exportControladoriaAgua({
-        bills,
-        stores,
-        referenceMonth
-      });
+      const params = { bills, stores, referenceMonth };
+      return utilityType === 'gas'
+        ? await this.controladoriaExportService.exportControladoriaGas(params)
+        : await this.controladoriaExportService.exportControladoriaAgua(params);
     } catch (err) {
       console.error('Erro ao exportar Planilha Controladoria:', err);
       if (typeof alert === 'function') {
@@ -204,6 +204,24 @@ export class BillExportFacade {
     } finally {
       this.isExportingControladoria.set(false);
     }
+  }
+
+  /** Exporta a Planilha Controladoria de Água no modelo oficial (2026 + aba 2027). */
+  async exportControladoriaAgua(
+    bills: Record<string, BillData>,
+    stores: Store[],
+    referenceMonth?: string
+  ): Promise<boolean> {
+    return this.exportControladoria('agua', bills, stores, referenceMonth);
+  }
+
+  /** Exporta a Planilha Controladoria de Gás no modelo oficial (2026 + aba 2027). */
+  async exportControladoriaGas(
+    bills: Record<string, BillData>,
+    stores: Store[],
+    referenceMonth?: string
+  ): Promise<boolean> {
+    return this.exportControladoria('gas', bills, stores, referenceMonth);
   }
 
   /** Gera o conteúdo CSV (separado por ponto-e-vírgula pt-BR) do rateio mensal. */

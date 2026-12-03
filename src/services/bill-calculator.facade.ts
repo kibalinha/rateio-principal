@@ -1510,6 +1510,17 @@ export class BillCalculatorFacade {
     this.billExportFacade.exportToExcel(this.buildExportSnapshot());
   }
 
+  async exportControladoria() {
+    const type = this.utilityType();
+    if (type !== 'agua' && type !== 'gas') return;
+    await this.billExportFacade.exportControladoria(
+      type,
+      this.historyService.getAllData(),
+      this.storeService.stores(),
+      this.selectedMonth()
+    );
+  }
+
   async exportControladoriaAgua() {
     await this.billExportFacade.exportControladoriaAgua(
       this.historyService.getAllData(),

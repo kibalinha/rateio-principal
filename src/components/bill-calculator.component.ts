@@ -93,7 +93,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (openClosingChecklist)="facade.openClosingChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"
         (exportExcel)="facade.exportToExcel()"
-        (exportControladoria)="facade.exportControladoriaAgua()"
+        (exportControladoria)="facade.exportControladoria()"
         (exportZip)="facade.exportPackageZip()"
         (clearMonthStores)="facade.confirmClearMonthStores()"
       />
@@ -432,7 +432,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (quickJustify)="facade.quickJustifyStore($event.storeId, $event.reason, $event.replicateReading)"
         (jumpToStore)="facade.closeClosingChecklist(); facade.jumpToStoreFromAudit($event)"
         (exportExcel)="facade.exportToExcel()"
-        (exportControladoria)="facade.exportControladoriaAgua()"
+        (exportControladoria)="facade.exportControladoria()"
         (exportZip)="facade.exportPackageZip()"
         (freezeMonth)="facade.freezeMonthWithChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"

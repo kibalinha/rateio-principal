@@ -10,6 +10,9 @@ const CONTENT_TYPES_NS = 'http://schemas.openxmlformats.org/package/2006/content
 
 const FIRST_STORE_ROW = 21;
 const LAST_STORE_ROW = 336;
+const GAS_FIRST_STORE_ROW = 15;
+const GAS_LAST_STORE_ROW = 328;
+const GAS_FORMULA_LAST_ROW = 261;
 const CENTRO_EVENTOS_NAME = 'CENTRO DE EVENTOS';
 
 export interface ControladoriaExportParams {
@@ -39,6 +42,11 @@ function colIndexToLetter(index: number): string {
 function monthBaseCol(monthIdx: number): number {
   // Jan=0 -> col 4 ('E'), ..., Nov=10 -> col 94 ('CQ'), Dez=11 -> col 103 ('CZ')
   return 4 + monthIdx * 9;
+}
+
+function gasMonthBaseCol(monthIdx: number): number {
+  // Jan=0 -> col 4 ('E'), ..., Nov=10 -> col 124 ('DU'), Dez=11 -> col 136 ('EG')
+  return 4 + monthIdx * 12;
 }
 
 function parseSharedStrings(xmlText: string | null): string[] {
@@ -249,19 +257,42 @@ function normalizeStoreReading(raw: StoreReading | number | undefined): StoreRea
 })
 export class ControladoriaExcelExportService {
   private readonly templatePath = 'templates/planilha-controladoria-agua.xlsx';
+  private readonly gasTemplatePath = 'templates/planilha-controladoria-gas.xlsx';
 
   async exportControladoriaAgua(params: ControladoriaExportParams): Promise<boolean> {
+    const suffix = params.referenceMonth ? `_${params.referenceMonth}` : '';
+    return this.downloadWorkbook(
+      this.templatePath,
+      `Planilha_Controladoria_Agua${suffix}.xlsx`,
+      bytes => this.generateWorkbookBuffer(bytes, params)
+    );
+  }
+
+  async exportControladoriaGas(params: ControladoriaExportParams): Promise<boolean> {
+    const suffix = params.referenceMonth ? `_${params.referenceMonth}` : '';
+    return this.downloadWorkbook(
+      this.gasTemplatePath,
+      `Planilha_Controladoria_Gas${suffix}.xlsx`,
+      bytes => this.generateGasWorkbookBuffer(bytes, params)
+    );
+  }
+
+  private async downloadWorkbook(
+    templatePath: string,
+    fileName: string,
+    generator: (templateBytes: ArrayBuffer) => Promise<Uint8Array>
+  ): Promise<boolean> {
     if (typeof fetch !== 'function' || typeof document === 'undefined') {
       throw new Error('Exportação da Planilha Controladoria disponível apenas no navegador.');
     }
 
-    const response = await fetch(this.templatePath);
+    const response = await fetch(templatePath);
     if (!response.ok) {
       throw new Error(`Não foi possível carregar o modelo da Planilha Controladoria (${response.status}).`);
     }
 
     const templateBytes = await response.arrayBuffer();
-    const outBytes = await this.generateWorkbookBuffer(templateBytes, params);
+    const outBytes = await generator(templateBytes);
 
     const blob = new Blob([new Uint8Array(outBytes)], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -269,8 +300,7 @@ export class ControladoriaExcelExportService {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const suffix = params.referenceMonth ? `_${params.referenceMonth}` : '';
-    a.download = `Planilha_Controladoria_Agua${suffix}.xlsx`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
     return true;
@@ -289,7 +319,7 @@ export class ControladoriaExcelExportService {
     }
 
     const doc2026 = new DOMParser().parseFromString(sheet2026Xml, 'application/xml');
-    const parsedRows = this.extractRowsMetadata(doc2026, sharedStrings);
+    const parsedRows = this.extractRowsMetadata(doc2026, sharedStrings, FIRST_STORE_ROW, LAST_STORE_ROW);
     const storesByNormLuc = this.indexStoresByUniqueLuc(params.stores);
 
     // 1. Atualiza cadastro (Contrato / Nome Fantasia) e Nov/Dez 2026 na aba 2026
@@ -314,12 +344,61 @@ export class ControladoriaExcelExportService {
     zip.file('xl/worksheets/sheet11.xml', serializer.serializeToString(doc2027));
 
     // 3. Registra aba 2027 no workbook, rels, content types e força recálculo ao abrir
-    await this.register2027SheetInPackage(zip);
+    await this.register2027SheetInPackage(zip, 'worksheets/sheet11.xml');
 
     return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   }
 
-  private extractRowsMetadata(doc: Document, sharedStrings: string[]): ParsedStoreRow[] {
+  async generateGasWorkbookBuffer(
+    templateBytes: ArrayBuffer | Uint8Array,
+    params: ControladoriaExportParams
+  ): Promise<Uint8Array> {
+    const zip = await JSZip.loadAsync(templateBytes);
+    const sharedStrings = parseSharedStrings(await zip.file('xl/sharedStrings.xml')?.async('string') ?? null);
+
+    const sheet2026Xml = await zip.file('xl/worksheets/sheet7.xml')?.async('string');
+    if (!sheet2026Xml) {
+      throw new Error('Aba "2026" não encontrada no modelo da Planilha Controladoria de Gás.');
+    }
+
+    const doc2026 = new DOMParser().parseFromString(sheet2026Xml, 'application/xml');
+    const allRows = this.extractRowsMetadata(doc2026, sharedStrings, GAS_FIRST_STORE_ROW, GAS_LAST_STORE_ROW);
+    const formulaRows = allRows.filter(r => r.rowNum <= GAS_FORMULA_LAST_ROW);
+    const storesByNormLuc = this.indexStoresByUniqueLuc(params.stores);
+
+    // 1. Atualiza cadastro e meses preenchidos de 2026 (Nov/Dez) na aba 2026
+    this.updateStoreMetadata(doc2026, allRows, storesByNormLuc);
+    this.applyGasMonthsToSheet(doc2026, formulaRows, storesByNormLuc, params.bills, 2026, [10, 11]);
+
+    // 2. Cria a aba 2027 clonando a estrutura e estilos da aba 2026
+    const doc2027 = new DOMParser().parseFromString(sheet2026Xml, 'application/xml');
+    this.prepareGasYear2027Sheet(doc2027, doc2026, allRows, formulaRows, storesByNormLuc);
+    this.applyGasMonthsToSheet(
+      doc2027,
+      formulaRows,
+      storesByNormLuc,
+      params.bills,
+      2027,
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      doc2026
+    );
+
+    const serializer = new XMLSerializer();
+    zip.file('xl/worksheets/sheet7.xml', serializer.serializeToString(doc2026));
+    zip.file('xl/worksheets/sheet9.xml', serializer.serializeToString(doc2027));
+
+    // 3. Registra aba 2027 no workbook, rels, content types e força recálculo ao abrir
+    await this.register2027SheetInPackage(zip, 'worksheets/sheet9.xml');
+
+    return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  }
+
+  private extractRowsMetadata(
+    doc: Document,
+    sharedStrings: string[],
+    firstRow = FIRST_STORE_ROW,
+    lastRow = LAST_STORE_ROW
+  ): ParsedStoreRow[] {
     const sheetData = doc.getElementsByTagName('sheetData')[0];
     if (!sheetData) return [];
 
@@ -327,12 +406,12 @@ export class ControladoriaExcelExportService {
     const rowMap = new Map<number, Element>();
     for (const row of Array.from(sheetData.children)) {
       const r = parseInt(row.getAttribute('r') ?? '0', 10);
-      if (r >= FIRST_STORE_ROW && r <= LAST_STORE_ROW) {
+      if (r >= firstRow && r <= lastRow) {
         rowMap.set(r, row);
       }
     }
 
-    for (let r = FIRST_STORE_ROW; r <= LAST_STORE_ROW; r++) {
+    for (let r = firstRow; r <= lastRow; r++) {
       const rowEl = rowMap.get(r);
       let luc = '';
       let contrato = '';
@@ -423,12 +502,7 @@ export class ControladoriaExcelExportService {
     return null;
   }
 
-  private prepareYear2027Sheet(
-    doc: Document,
-    doc2026: Document,
-    rows: ParsedStoreRow[],
-    storesByNormLuc: Map<string, Store>
-  ): void {
+  private strip2026SheetArtifacts(doc: Document): void {
     // Remove vínculos específicos da aba 2026 (comentários VML, tabela Excel e printerSettings rel)
     for (const tagName of ['legacyDrawing', 'tableParts']) {
       for (const el of Array.from(doc.getElementsByTagName(tagName))) {
@@ -446,6 +520,15 @@ export class ControladoriaExcelExportService {
       colEl.removeAttribute('hidden');
       colEl.removeAttribute('collapsed');
     }
+  }
+
+  private prepareYear2027Sheet(
+    doc: Document,
+    doc2026: Document,
+    rows: ParsedStoreRow[],
+    storesByNormLuc: Map<string, Store>
+  ): void {
+    this.strip2026SheetArtifacts(doc);
 
     const sheetData = doc.getElementsByTagName('sheetData')[0];
     if (!sheetData) return;
@@ -711,7 +794,266 @@ export class ControladoriaExcelExportService {
     }
   }
 
-  private async register2027SheetInPackage(zip: JSZip): Promise<void> {
+  private prepareGasYear2027Sheet(
+    doc: Document,
+    doc2026: Document,
+    allRows: ParsedStoreRow[],
+    formulaRows: ParsedStoreRow[],
+    storesByNormLuc: Map<string, Store>
+  ): void {
+    this.strip2026SheetArtifacts(doc);
+
+    const sheetData = doc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) return;
+
+    setCellString(sheetData, doc, 0, 1, 'RATEIO GÁS 2027');
+    this.updateStoreMetadata(doc, allRows, storesByNormLuc);
+
+    // Coluna D (Anterior) referencia Dezembro/2026 ('2026'!EG) e grava valor em cache
+    const decReadColIdx = gasMonthBaseCol(11); // EG
+    const decReadCol = colIndexToLetter(decReadColIdx);
+    const decTotCol = colIndexToLetter(decReadColIdx + 10); // EQ
+    for (const row of formulaRows) {
+      const r = row.rowNum;
+      const decRaw = this.getCellRawValue(doc2026, decReadColIdx, r);
+      const decNum = decRaw !== null && Number.isFinite(Number(decRaw)) ? Number(decRaw) : '';
+      setCellFormula(sheetData, doc, 3, r, `IF('2026'!${decReadCol}${r}="","",'2026'!${decReadCol}${r})`, decNum);
+    }
+
+    // Limpa entradas dos 12 meses e padroniza fórmulas de 2027
+    for (let m = 0; m < 12; m++) {
+      const base = gasMonthBaseCol(m);
+      const readCol = colIndexToLetter(base);
+      const virtCol = colIndexToLetter(base + 1);
+      const adjMultCol = colIndexToLetter(base + 2);
+      const adjAddCol = colIndexToLetter(base + 3);
+      const fcmCol = colIndexToLetter(base + 4);
+      const consInitCol = colIndexToLetter(base + 5);
+      const consFccCol = colIndexToLetter(base + 6);
+      const custoCol = colIndexToLetter(base + 8);
+      const fluxoCol = colIndexToLetter(base + 9);
+      const totCol = colIndexToLetter(base + 10);
+      const prevReadCol = m === 0 ? 'D' : colIndexToLetter(gasMonthBaseCol(m - 1));
+      const prevTotCol = m === 0 ? `'2026'!${decTotCol}` : colIndexToLetter(gasMonthBaseCol(m - 1) + 10);
+
+      for (const hdrRow of [2, 3, 5, 11]) {
+        const cell = findOrCreateCell(sheetData, doc, base + 10, hdrRow);
+        clearCellContent(cell);
+      }
+
+      setCellFormula(sheetData, doc, base + 10, 4, `${totCol}2+${totCol}3`);
+      setCellFormula(sheetData, doc, base + 10, 6, `IFERROR(${totCol}2/${totCol}5,0)`);
+      setCellFormula(sheetData, doc, base + 10, 7, `IFERROR(${totCol}3/${totCol}9,0)`);
+      setCellFormula(sheetData, doc, base + 10, 8, `${totCol}6+${totCol}7`);
+      setCellFormula(sheetData, doc, base + 10, 9, `SUM(${consFccCol}${GAS_FIRST_STORE_ROW}:${consFccCol}${GAS_FORMULA_LAST_ROW})`);
+      setCellFormula(sheetData, doc, base + 10, 10, `SUM(${totCol}${GAS_FIRST_STORE_ROW}:${totCol}${GAS_FORMULA_LAST_ROW})`);
+      setCellFormula(sheetData, doc, base + 10, 12, `(${totCol}2-${totCol}10)+${totCol}3`);
+      setCellFormula(sheetData, doc, base + 10, 13, `${totCol}10-${totCol}11`);
+
+      for (const row of formulaRows) {
+        const r = row.rowNum;
+        for (const offset of [0, 1, 2, 3]) {
+          const cell = findOrCreateCell(sheetData, doc, base + offset, r);
+          clearCellContent(cell);
+        }
+
+        setCellFormula(
+          sheetData,
+          doc,
+          base + 5,
+          r,
+          `IF(${readCol}${r}="",0,IF(${virtCol}${r}="",IF(${adjMultCol}${r}="",${readCol}${r}-${prevReadCol}${r},(${readCol}${r}-${prevReadCol}${r})*${adjMultCol}${r}),${virtCol}${r}))`
+        );
+        setCellFormula(
+          sheetData,
+          doc,
+          base + 6,
+          r,
+          `IF(${virtCol}${r}=0,${consInitCol}${r}*${fcmCol}${r},${virtCol}${r})`
+        );
+        setCellFormula(
+          sheetData,
+          doc,
+          base + 7,
+          r,
+          `IFERROR((${totCol}${r}/${prevTotCol}${r})-1,0)`
+        );
+        setCellFormula(
+          sheetData,
+          doc,
+          base + 8,
+          r,
+          `IF(${adjAddCol}${r}=0,IFERROR(${consFccCol}${r}*${totCol}$6,0),IFERROR((${consFccCol}${r}*${totCol}$6)+${adjAddCol}${r},0))`
+        );
+        setCellFormula(sheetData, doc, base + 9, r, `IFERROR(${totCol}$7*${consFccCol}${r},0)`);
+        setCellFormula(sheetData, doc, base + 10, r, `${custoCol}${r}+${fluxoCol}${r}`);
+      }
+
+      clearCachedFormulaValuesInRange(sheetData, base, base + 10, 2, GAS_FORMULA_LAST_ROW);
+    }
+  }
+
+  private applyGasMonthsToSheet(
+    doc: Document,
+    rows: ParsedStoreRow[],
+    storesByNormLuc: Map<string, Store>,
+    bills: Record<string, BillData>,
+    year: number,
+    monthIndices: number[],
+    prevYearDoc?: Document
+  ): void {
+    const sheetData = doc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) return;
+
+    for (const m of monthIndices) {
+      const monthStr = `${year}-${String(m + 1).padStart(2, '0')}`;
+      const bill = bills[`gas_${monthStr}`];
+      if (!bill) continue;
+
+      const prevMonthDate = new Date(year, m - 1, 1);
+      const prevMonthStr = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+      const prevBill = bills[`gas_${prevMonthStr}`];
+
+      const base = gasMonthBaseCol(m);
+      const breakdown = extractBillCostBreakdown(bill);
+      const valorConta = Number((breakdown.valorConta + breakdown.enviroTools).toFixed(2));
+      const fluxoCaixa = breakdown.fluxoCaixa;
+      const totalCons = parsePtBrNumber(bill.consumptionInput);
+      const unitPrice = totalCons > 0 ? valorConta / totalCons : 0;
+
+      // Header inputs
+      setCellNumber(sheetData, doc, base + 10, 2, valorConta);
+      setCellNumber(sheetData, doc, base + 10, 3, fluxoCaixa);
+      setCellNumber(sheetData, doc, base + 10, 5, totalCons);
+      const rescisao = this.getCellNumericValue(doc, base + 10, 11);
+      if (rescisao === 0) setCellNumber(sheetData, doc, base + 10, 11, 0);
+
+      const rowState = new Map<number, { consFcc: number; adjAdd: number }>();
+      let sumMedicoes = 0;
+
+      // Primeira passada: entradas + Consumo Inicial + Consumo c/ FCC
+      for (const row of rows) {
+        const store = row.normLuc ? storesByNormLuc.get(row.normLuc) : undefined;
+        const rCurr = store ? normalizeStoreReading(bill.readings?.[store.id]) : null;
+        const rPrev = store && prevBill ? normalizeStoreReading(prevBill.readings?.[store.id]) : null;
+
+        const readCell = findOrCreateCell(sheetData, doc, base, row.rowNum);
+        const virtCell = findOrCreateCell(sheetData, doc, base + 1, row.rowNum);
+        const adjMultCell = findOrCreateCell(sheetData, doc, base + 2, row.rowNum);
+        const adjAddCell = findOrCreateCell(sheetData, doc, base + 3, row.rowNum);
+
+        let consInit = 0;
+        let consFcc = 0;
+        let adjAddVal = 0;
+
+        if (rCurr && !rCurr.excludedFromBill) {
+          const reading = rCurr.reading !== undefined && rCurr.reading !== null ? Number(rCurr.reading) : null;
+          const virt = rCurr.virtual !== undefined && rCurr.virtual !== null && Number(rCurr.virtual) !== 0
+            ? Number(rCurr.virtual)
+            : null;
+          const adjMult = rCurr.adjustment !== undefined && Number(rCurr.adjustment) !== 1 && Number(rCurr.adjustment) !== 0
+            ? Number(rCurr.adjustment)
+            : null;
+          const adjAdd = rCurr.adjustmentAdd !== undefined && Number(rCurr.adjustmentAdd) !== 0
+            ? Number(rCurr.adjustmentAdd)
+            : null;
+          const fcmVal = rCurr.fcm !== undefined && rCurr.fcm !== null && Number(rCurr.fcm) > 0
+            ? Number(rCurr.fcm)
+            : (this.getCellNumericValue(doc, base + 4, row.rowNum) || 1);
+
+          setCellNumber(sheetData, doc, base + 4, row.rowNum, fcmVal);
+
+          if (reading !== null && (reading > 0 || virt !== null || Number(rCurr.calculatedConsumption ?? 0) > 0)) {
+            setCellNumber(sheetData, doc, base, row.rowNum, reading);
+            if (virt !== null) {
+              setCellNumber(sheetData, doc, base + 1, row.rowNum, virt);
+              consInit = virt;
+              consFcc = virt;
+            } else {
+              clearCellContent(virtCell);
+              const prevRead = rPrev?.reading !== undefined && rPrev?.reading !== null
+                ? Number(rPrev.reading)
+                : this.getCellNumericValue(
+                    m === 0 && prevYearDoc ? prevYearDoc : doc,
+                    m === 0 ? gasMonthBaseCol(11) : gasMonthBaseCol(m - 1),
+                    row.rowNum
+                  );
+              const diff = reading - prevRead;
+              consInit = adjMult !== null ? diff * adjMult : diff;
+              consFcc = consInit * fcmVal;
+            }
+            if (adjMult !== null) setCellNumber(sheetData, doc, base + 2, row.rowNum, adjMult);
+            else clearCellContent(adjMultCell);
+
+            if (adjAdd !== null) {
+              setCellNumber(sheetData, doc, base + 3, row.rowNum, adjAdd);
+              adjAddVal = adjAdd;
+            } else {
+              clearCellContent(adjAddCell);
+            }
+          } else {
+            clearCellContent(readCell);
+            clearCellContent(virtCell);
+            clearCellContent(adjMultCell);
+            clearCellContent(adjAddCell);
+          }
+        } else if (store) {
+          clearCellContent(readCell);
+          clearCellContent(virtCell);
+          clearCellContent(adjMultCell);
+          clearCellContent(adjAddCell);
+        } else {
+          const existingRead = readCell.getElementsByTagName('v')[0]?.textContent;
+          if (existingRead !== undefined && existingRead !== '') {
+            consInit = this.getCellNumericValue(doc, base + 5, row.rowNum);
+            consFcc = this.getCellNumericValue(doc, base + 6, row.rowNum);
+            adjAddVal = this.getCellNumericValue(doc, base + 3, row.rowNum);
+          }
+        }
+
+        rowState.set(row.rowNum, { consFcc, adjAdd: adjAddVal });
+        sumMedicoes += consFcc;
+        setFormulaCachedValue(sheetData, doc, base + 5, row.rowNum, consInit);
+        setFormulaCachedValue(sheetData, doc, base + 6, row.rowNum, consFcc);
+      }
+
+      const fluxoUnitPrice = sumMedicoes > 0 ? fluxoCaixa / sumMedicoes : 0;
+      let sumTotRS = 0;
+
+      // Segunda passada: Custo R$, Rec. Fluxo, Custo total R$ e Var (%)
+      for (const row of rows) {
+        const st = rowState.get(row.rowNum) ?? { consFcc: 0, adjAdd: 0 };
+        const custoRS = st.adjAdd === 0 ? st.consFcc * unitPrice : st.consFcc * unitPrice + st.adjAdd;
+        const recFluxo = fluxoUnitPrice * st.consFcc;
+        const totRS = custoRS + recFluxo;
+        sumTotRS += totRS;
+
+        setFormulaCachedValue(sheetData, doc, base + 8, row.rowNum, custoRS);
+        setFormulaCachedValue(sheetData, doc, base + 9, row.rowNum, recFluxo);
+        setFormulaCachedValue(sheetData, doc, base + 10, row.rowNum, totRS);
+
+        const prevTotRS = this.getCellNumericValue(
+          m === 0 && prevYearDoc ? prevYearDoc : doc,
+          m === 0 ? gasMonthBaseCol(11) + 10 : gasMonthBaseCol(m - 1) + 10,
+          row.rowNum
+        );
+        const varPct = prevTotRS === 0 ? 0 : totRS / prevTotRS - 1;
+        setFormulaCachedValue(sheetData, doc, base + 7, row.rowNum, varPct);
+      }
+
+      // Cabeçalho resumo (linhas 4, 6, 7, 8, 9, 10, 12, 13)
+      setFormulaCachedValue(sheetData, doc, base + 10, 4, valorConta + fluxoCaixa);
+      setFormulaCachedValue(sheetData, doc, base + 10, 6, unitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 10, 7, fluxoUnitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 10, 8, unitPrice + fluxoUnitPrice);
+      setFormulaCachedValue(sheetData, doc, base + 10, 9, sumMedicoes);
+      setFormulaCachedValue(sheetData, doc, base + 10, 10, sumTotRS);
+      setFormulaCachedValue(sheetData, doc, base + 10, 12, valorConta - sumTotRS + fluxoCaixa);
+      setFormulaCachedValue(sheetData, doc, base + 10, 13, sumTotRS - rescisao);
+    }
+  }
+
+  private async register2027SheetInPackage(zip: JSZip, targetSheetPath: string): Promise<void> {
     const serializer = new XMLSerializer();
 
     // 1. xl/_rels/workbook.xml.rels: descobre próximo rId livre e remove calcChain rel
@@ -730,11 +1072,11 @@ export class ControladoriaExcelExportService {
         const m = /^rId(\d+)$/.exec(el.getAttribute('Id') ?? '');
         if (m) maxId = Math.max(maxId, parseInt(m[1], 10));
       }
-      const existingSheet11 = Array.from(root.children).find(
-        el => el.getAttribute('Target') === 'worksheets/sheet11.xml'
+      const existingSheetTarget = Array.from(root.children).find(
+        el => el.getAttribute('Target') === targetSheetPath
       );
-      if (existingSheet11) {
-        nextRId = existingSheet11.getAttribute('Id') || `rId${maxId + 1}`;
+      if (existingSheetTarget) {
+        nextRId = existingSheetTarget.getAttribute('Id') || `rId${maxId + 1}`;
       } else {
         nextRId = `rId${maxId + 1}`;
         const relEl = relsDoc.createElementNS(root.namespaceURI || '', 'Relationship');
@@ -743,7 +1085,7 @@ export class ControladoriaExcelExportService {
           'Type',
           'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet'
         );
-        relEl.setAttribute('Target', 'worksheets/sheet11.xml');
+        relEl.setAttribute('Target', targetSheetPath);
         root.appendChild(relEl);
       }
       zip.file('xl/_rels/workbook.xml.rels', serializer.serializeToString(relsDoc));
@@ -765,7 +1107,9 @@ export class ControladoriaExcelExportService {
           sheetEl.setAttribute('name', '2027');
           sheetEl.setAttribute('sheetId', String(maxSheetId + 1));
           sheetEl.setAttributeNS(REL_NS, 'r:id', nextRId);
-          const refSheet = Array.from(sheetsEl.children).find(s => s.getAttribute('name') === 'Planilha1');
+          const refSheet = Array.from(sheetsEl.children).find(
+            s => s.getAttribute('name') === 'Planilha1' || s.getAttribute('name') === 'BASE'
+          );
           if (refSheet) sheetsEl.insertBefore(sheetEl, refSheet);
           else sheetsEl.appendChild(sheetEl);
         } else {
@@ -793,12 +1137,13 @@ export class ControladoriaExcelExportService {
           root.removeChild(el);
         }
       }
-      const hasSheet11 = Array.from(root.children).some(
-        el => el.getAttribute('PartName') === '/xl/worksheets/sheet11.xml'
+      const ctPartName = `/xl/${targetSheetPath}`;
+      const hasTargetSheet = Array.from(root.children).some(
+        el => el.getAttribute('PartName') === ctPartName
       );
-      if (!hasSheet11) {
+      if (!hasTargetSheet) {
         const overrideEl = ctDoc.createElementNS(CONTENT_TYPES_NS, 'Override');
-        overrideEl.setAttribute('PartName', '/xl/worksheets/sheet11.xml');
+        overrideEl.setAttribute('PartName', ctPartName);
         overrideEl.setAttribute(
           'ContentType',
           'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'
