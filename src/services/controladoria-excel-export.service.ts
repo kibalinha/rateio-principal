@@ -298,7 +298,7 @@ export class ControladoriaExcelExportService {
 
     // 2. Cria a aba 2027 clonando a estrutura e estilos da aba 2026
     const doc2027 = new DOMParser().parseFromString(sheet2026Xml, 'application/xml');
-    this.prepareYear2027Sheet(doc2027, parsedRows, storesByNormLuc);
+    this.prepareYear2027Sheet(doc2027, doc2026, parsedRows, storesByNormLuc);
     this.applyMonthsToSheet(
       doc2027,
       parsedRows,
@@ -407,8 +407,25 @@ export class ControladoriaExcelExportService {
     }
   }
 
+  private getCellRawValue(doc: Document, colIndex: number, rowNum: number): string | null {
+    const sheetData = doc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) return null;
+    const ref = `${colIndexToLetter(colIndex)}${rowNum}`;
+    for (const row of Array.from(sheetData.children)) {
+      if (parseInt(row.getAttribute('r') ?? '0', 10) !== rowNum) continue;
+      for (const cell of Array.from(row.children)) {
+        if (cell.getAttribute('r') === ref) {
+          const v = cell.getElementsByTagName('v')[0]?.textContent;
+          return v !== undefined && v !== null && v !== '' ? v : null;
+        }
+      }
+    }
+    return null;
+  }
+
   private prepareYear2027Sheet(
     doc: Document,
+    doc2026: Document,
     rows: ParsedStoreRow[],
     storesByNormLuc: Map<string, Store>
   ): void {
@@ -439,10 +456,13 @@ export class ControladoriaExcelExportService {
     // Atualiza cadastro na aba 2027
     this.updateStoreMetadata(doc, rows, storesByNormLuc);
 
-    // Coluna D (Anterior) referencia Dezembro/2026 ('2026'!CZ)
+    // Coluna D (Anterior) referencia Dezembro/2026 ('2026'!CZ) e grava valor em cache
+    const decReadColIdx = monthBaseCol(11); // CZ
     for (const row of rows) {
       const r = row.rowNum;
-      setCellFormula(sheetData, doc, 3, r, `IF('2026'!CZ${r}="","",'2026'!CZ${r})`);
+      const decRaw = this.getCellRawValue(doc2026, decReadColIdx, r);
+      const decNum = decRaw !== null && Number.isFinite(Number(decRaw)) ? Number(decRaw) : '';
+      setCellFormula(sheetData, doc, 3, r, `IF('2026'!CZ${r}="","",'2026'!CZ${r})`, decNum);
     }
 
     // Limpa entradas dos 12 meses e padroniza fórmulas de 2027
