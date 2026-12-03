@@ -424,6 +424,12 @@ export class ControladoriaExcelExportService {
       pageSetup.removeAttributeNS(REL_NS, 'id');
     }
 
+    // Deixa todos os meses da aba 2027 abertos por padrão (mantendo outlineLevel="1" para recolher com "-")
+    for (const colEl of Array.from(doc.getElementsByTagName('col'))) {
+      colEl.removeAttribute('hidden');
+      colEl.removeAttribute('collapsed');
+    }
+
     const sheetData = doc.getElementsByTagName('sheetData')[0];
     if (!sheetData) return;
 
