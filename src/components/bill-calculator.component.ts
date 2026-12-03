@@ -78,6 +78,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [checklistPendingCount]="facade.closingChecklist().readings.pendingStores + facade.closingChecklist().anomalies.uninspectedCount + facade.closingChecklist().continuity.pendingCount"
         [isExportingExcel]="facade.isExportingExcel()"
         [isExportingZip]="facade.isExportingZip()"
+        [isExportingControladoria]="facade.isExportingControladoria()"
         [hasTableRows]="facade.tableData().length > 0"
         [canClearMonth]="facade.activeStores().length > 0 || facade.totalBillAmount() > 0 || facade.totalConsumption() > 0 || facade.dataLoaded()"
         [activeStoresCount]="facade.activeStores().length"
@@ -92,6 +93,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (openClosingChecklist)="facade.openClosingChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"
         (exportExcel)="facade.exportToExcel()"
+        (exportControladoria)="facade.exportControladoriaAgua()"
         (exportZip)="facade.exportPackageZip()"
         (clearMonthStores)="facade.confirmClearMonthStores()"
       />
@@ -430,6 +432,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (quickJustify)="facade.quickJustifyStore($event.storeId, $event.reason, $event.replicateReading)"
         (jumpToStore)="facade.closeClosingChecklist(); facade.jumpToStoreFromAudit($event)"
         (exportExcel)="facade.exportToExcel()"
+        (exportControladoria)="facade.exportControladoriaAgua()"
         (exportZip)="facade.exportPackageZip()"
         (freezeMonth)="facade.freezeMonthWithChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"

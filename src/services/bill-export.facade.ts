@@ -1,12 +1,15 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { ReportExportService } from './report-export.service';
 import { IndexedDbService } from './indexed-db.service';
+import { ControladoriaExcelExportService } from './controladoria-excel-export.service';
 import { calculateReadingDifference } from './apportionment-engine.service';
 import {
+  BillData,
   CalculatorExcelOptions,
   CostItem,
   MeterPhotoRecord,
   PackageZipOptions,
+  Store,
   StoreVoucherData,
   UtilityType
 } from '../models';
@@ -74,10 +77,12 @@ function escapeCsvCell(value: unknown): string {
 export class BillExportFacade {
   private exportService: ReportExportService = {} as ReportExportService;
   private indexedDb: IndexedDbService = {} as IndexedDbService;
+  private controladoriaExportService: ControladoriaExcelExportService = {} as ControladoriaExcelExportService;
 
   // --- EXPORT STATE ---
   readonly isExportingExcel = signal<boolean>(false);
   readonly isExportingZip = signal<boolean>(false);
+  readonly isExportingControladoria = signal<boolean>(false);
 
   // --- STORE VOUCHER / ESPELHO DO LOJISTA STATE ---
   readonly showVoucherModal = signal<boolean>(false);
@@ -87,6 +92,7 @@ export class BillExportFacade {
     try {
       this.exportService = inject(ReportExportService);
       this.indexedDb = inject(IndexedDbService);
+      this.controladoriaExportService = inject(ControladoriaExcelExportService);
     } catch {
       // Executando fora do contexto de injeção Angular (ex.: testes unitários isolados)
     }
@@ -172,6 +178,31 @@ export class BillExportFacade {
       return false;
     } finally {
       this.isExportingExcel.set(false);
+    }
+  }
+
+  /** Exporta a Planilha Controladoria de Água no modelo oficial (2026 + aba 2027). */
+  async exportControladoriaAgua(
+    bills: Record<string, BillData>,
+    stores: Store[],
+    referenceMonth?: string
+  ): Promise<boolean> {
+    if (this.isExportingControladoria()) return false;
+    this.isExportingControladoria.set(true);
+    try {
+      return await this.controladoriaExportService.exportControladoriaAgua({
+        bills,
+        stores,
+        referenceMonth
+      });
+    } catch (err) {
+      console.error('Erro ao exportar Planilha Controladoria:', err);
+      if (typeof alert === 'function') {
+        alert('Erro ao gerar a Planilha Controladoria. Verifique o console para mais detalhes.');
+      }
+      return false;
+    } finally {
+      this.isExportingControladoria.set(false);
     }
   }
 

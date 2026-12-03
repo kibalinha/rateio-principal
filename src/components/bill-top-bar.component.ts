@@ -243,6 +243,25 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
           }
         </button>
 
+        <!-- Botão Planilha Controladoria (Água: modelo oficial 2026 + aba 2027) -->
+        @if (utilityType === 'agua') {
+          <button
+            type="button"
+            (click)="exportControladoria.emit()"
+            [disabled]="isExportingControladoria"
+            class="px-3.5 py-2 bg-cyan-700 hover:bg-cyan-800 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap border border-cyan-500/40"
+            title="Exportar Planilha Controladoria de Água no modelo oficial (com aba 2026 atualizada e aba 2027 comparativa)">
+            @if (isExportingControladoria) {
+              <span class="animate-spin text-xs">⏳</span>
+              <span>Gerando...</span>
+            } @else {
+              <span>📋</span>
+              <span class="hidden sm:inline">Planilha Controladoria</span>
+              <span class="sm:hidden">Controladoria</span>
+            }
+          </button>
+        }
+
         <!-- Botão Exportar Pacote ZIP Completo -->
         <button
           type="button"
@@ -343,6 +362,7 @@ export class BillTopBarComponent {
   @Input({ required: true }) checklistPendingCount = 0;
   @Input({ required: true }) isExportingExcel = false;
   @Input({ required: true }) isExportingZip = false;
+  @Input() isExportingControladoria = false;
   @Input({ required: true }) hasTableRows = false;
   @Input({ required: true }) canClearMonth = false;
   @Input({ required: true }) activeStoresCount = 0;
@@ -358,6 +378,7 @@ export class BillTopBarComponent {
   @Output() openClosingChecklist = new EventEmitter<void>();
   @Output() unfreezeMonth = new EventEmitter<void>();
   @Output() exportExcel = new EventEmitter<void>();
+  @Output() exportControladoria = new EventEmitter<void>();
   @Output() exportZip = new EventEmitter<void>();
   @Output() clearMonthStores = new EventEmitter<void>();
 }
