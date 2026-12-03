@@ -13,6 +13,8 @@ const LAST_STORE_ROW = 336;
 const GAS_FIRST_STORE_ROW = 15;
 const GAS_LAST_STORE_ROW = 328;
 const GAS_FORMULA_LAST_ROW = 261;
+const ENERGIA_FIRST_STORE_ROW = 38;
+const ENERGIA_LAST_STORE_ROW = 351;
 const CENTRO_EVENTOS_NAME = 'CENTRO DE EVENTOS';
 
 export interface ControladoriaExportParams {
@@ -42,6 +44,11 @@ function colIndexToLetter(index: number): string {
 function monthBaseCol(monthIdx: number): number {
   // Jan=0 -> col 4 ('E'), ..., Nov=10 -> col 94 ('CQ'), Dez=11 -> col 103 ('CZ')
   return 4 + monthIdx * 9;
+}
+
+function energiaMonthBaseCol(monthIdx: number): number {
+  // Jan=0 -> col 4 ('E'), ..., Nov=10 -> col 104 ('DA'), Dez=11 -> col 114 ('DK')
+  return 4 + monthIdx * 10;
 }
 
 function gasMonthBaseCol(monthIdx: number): number {
@@ -258,6 +265,7 @@ function normalizeStoreReading(raw: StoreReading | number | undefined): StoreRea
 export class ControladoriaExcelExportService {
   private readonly templatePath = 'templates/planilha-controladoria-agua.xlsx';
   private readonly gasTemplatePath = 'templates/planilha-controladoria-gas.xlsx';
+  private readonly energiaTemplatePath = 'templates/planilha-controladoria-energia.xlsx';
 
   async exportControladoriaAgua(params: ControladoriaExportParams): Promise<boolean> {
     const suffix = params.referenceMonth ? `_${params.referenceMonth}` : '';
@@ -274,6 +282,15 @@ export class ControladoriaExcelExportService {
       this.gasTemplatePath,
       `Planilha_Controladoria_Gas${suffix}.xlsx`,
       bytes => this.generateGasWorkbookBuffer(bytes, params)
+    );
+  }
+
+  async exportControladoriaEnergia(params: ControladoriaExportParams): Promise<boolean> {
+    const suffix = params.referenceMonth ? `_${params.referenceMonth}` : '';
+    return this.downloadWorkbook(
+      this.energiaTemplatePath,
+      `Planilha_Controladoria_Energia${suffix}.xlsx`,
+      bytes => this.generateEnergiaWorkbookBuffer(bytes, params)
     );
   }
 
@@ -1050,6 +1067,381 @@ export class ControladoriaExcelExportService {
       setFormulaCachedValue(sheetData, doc, base + 10, 10, sumTotRS);
       setFormulaCachedValue(sheetData, doc, base + 10, 12, valorConta - sumTotRS + fluxoCaixa);
       setFormulaCachedValue(sheetData, doc, base + 10, 13, sumTotRS - rescisao);
+    }
+  }
+
+  async generateEnergiaWorkbookBuffer(
+    templateBytes: ArrayBuffer | Uint8Array,
+    params: ControladoriaExportParams
+  ): Promise<Uint8Array> {
+    const zip = await JSZip.loadAsync(templateBytes);
+    const sharedStrings = parseSharedStrings(await zip.file('xl/sharedStrings.xml')?.async('string') ?? null);
+
+    const sheet2026Path = 'xl/worksheets/sheet7.xml';
+    const xml2026 = await zip.file(sheet2026Path)?.async('string');
+    if (!xml2026) {
+      throw new Error('Aba 2026 não encontrada no modelo de Energia da Controladoria.');
+    }
+
+    const parser = new DOMParser();
+    const doc2026 = parser.parseFromString(xml2026, 'application/xml');
+    const doc2027 = parser.parseFromString(xml2026, 'application/xml');
+
+    const rows = this.extractRowsMetadata(
+      doc2026,
+      sharedStrings,
+      ENERGIA_FIRST_STORE_ROW,
+      ENERGIA_LAST_STORE_ROW
+    );
+    const storesByNormLuc = this.indexStoresByUniqueLuc(params.stores);
+
+    this.updateStoreMetadata(doc2026, rows, storesByNormLuc);
+    this.applyEnergiaMonthsToSheet(doc2026, 2026, rows, params.bills, storesByNormLuc);
+
+    this.prepareEnergiaYear2027Sheet(doc2027, doc2026, rows, storesByNormLuc);
+    this.applyEnergiaMonthsToSheet(doc2027, 2027, rows, params.bills, storesByNormLuc, doc2026);
+
+    const serializer = new XMLSerializer();
+    zip.file(sheet2026Path, serializer.serializeToString(doc2026));
+
+    let maxSheetIdx = 0;
+    for (const name of Object.keys(zip.files)) {
+      const m = /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(name);
+      if (m) maxSheetIdx = Math.max(maxSheetIdx, parseInt(m[1], 10));
+    }
+    const newSheetName = `sheet${maxSheetIdx + 1}.xml`;
+    zip.file(`xl/worksheets/${newSheetName}`, serializer.serializeToString(doc2027));
+
+    await this.register2027SheetInPackage(zip, `worksheets/${newSheetName}`);
+
+    return zip.generateAsync({
+      type: 'uint8array',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 }
+    });
+  }
+
+  private hasEnergiaBillData(bill: BillData | undefined): boolean {
+    if (!bill) return false;
+    const costSum = (bill.costItems ?? []).reduce((s, item) => s + Math.abs(Number(item?.value ?? 0)), 0);
+    if (costSum > 0) return true;
+    const ci = bill.consumptionInput;
+    if (ci && (Number(ci.bss1 ?? 0) > 0 || Number(ci.bss2 ?? 0) > 0 || Number(ci.bss3 ?? 0) > 0 || Number(ci.bss4 ?? 0) > 0)) {
+      return true;
+    }
+    if (Number(bill.acInput ?? 0) > 0) return true;
+    const readings = bill.readings ?? {};
+    return Object.values(readings).some(r => {
+      const n = normalizeStoreReading(r);
+      return (n?.reading !== undefined && n?.reading !== null) ||
+        (n?.virtual !== undefined && n?.virtual !== null);
+    });
+  }
+
+  private applyEnergiaMonthsToSheet(
+    doc: Document,
+    year: number,
+    rows: ParsedStoreRow[],
+    bills: Record<string, BillData>,
+    storesByNormLuc: Map<string, Store>,
+    prevYearDoc?: Document
+  ): void {
+    const sheetData = doc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) return;
+
+    for (let m = 0; m < 12; m++) {
+      const monthKey = `${year}-${String(m + 1).padStart(2, '0')}`;
+      const bill = bills[monthKey];
+      if (!this.hasEnergiaBillData(bill)) continue;
+
+      const base = energiaMonthBaseCol(m);
+      const readCol = colIndexToLetter(base);
+      const multCol = colIndexToLetter(base + 1);
+      const virtCol = colIndexToLetter(base + 2);
+      const adjCol = colIndexToLetter(base + 3);
+      const consCol = colIndexToLetter(base + 4);
+      const custoCol = colIndexToLetter(base + 6);
+      const fluxCol = colIndexToLetter(base + 7);
+      const totCol = colIndexToLetter(base + 8);
+      const prevReadCol = m === 0 ? 'D' : colIndexToLetter(energiaMonthBaseCol(m - 1));
+      const prevTotRefPrefix = m === 0 ? `'${year - 1}'!DS` : colIndexToLetter(energiaMonthBaseCol(m - 1) + 8);
+      const labelColIdx = m === 0 ? 4 : base - 1;
+
+      // 1. Itens de custo (linhas 2..20)
+      const items = bill.costItems ?? [];
+      let totalCost = 0;
+      for (let i = 0; i < 19; i++) {
+        const r = 2 + i;
+        if (i < items.length) {
+          const val = i === 18 && items.length > 19
+            ? items.slice(18).reduce((s, x) => s + Number(x?.value ?? 0), 0)
+            : Number(items[i]?.value ?? 0);
+          totalCost += val;
+          setCellNumber(sheetData, doc, base + 8, r, val);
+          if (m > 0 && items[i]?.name) {
+            setCellString(sheetData, doc, base - 1, r, items[i].name);
+          }
+        } else {
+          setCellNumber(sheetData, doc, base + 8, r, 0);
+          if (m > 0) clearCellContent(findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base - 1, r));
+        }
+      }
+      setCellFormula(sheetData, doc, base + 8, 25, `SUM(${totCol}2:${totCol}20)`, totalCost);
+
+      // 2. Consumo concessionária BSS-1..4 (linhas 21..24)
+      const ci = bill.consumptionInput;
+      const bssVals = [
+        Number(ci?.bss1 ?? 0),
+        Number(ci?.bss2 ?? 0),
+        Number(ci?.bss3 ?? 0),
+        Number(ci?.bss4 ?? 0)
+      ];
+      let totalCons = 0;
+      for (let i = 0; i < 4; i++) {
+        totalCons += bssVals[i];
+        setCellNumber(sheetData, doc, base + 8, 21 + i, bssVals[i]);
+      }
+      const unitPrice = totalCons > 0 ? totalCost / totalCons : 0;
+      setFormulaCachedValue(sheetData, doc, base + 8, 26, totalCons);
+      setFormulaCachedValue(sheetData, doc, base + 8, 27, unitPrice);
+
+      // 3. Ar Condicionado (linha 33)
+      const acKwh = Number(bill.acInput ?? 0);
+      setCellNumber(sheetData, doc, base + 8, 33, acKwh);
+      setCellNumber(sheetData, doc, labelColIdx, 33, acKwh);
+
+      // 4. Leituras e consumo das lojas (linhas 38..351)
+      const readings = bill.readings ?? {};
+      const prevMonthBill = m > 0 ? bills[`${year}-${String(m).padStart(2, '0')}`] : bills[`${year - 1}-12`];
+      const prevReadings = prevMonthBill?.readings ?? {};
+      const rowConsMap = new Map<number, number>();
+      let sumLojistasKwh = 0;
+
+      for (const row of rows) {
+        const store = row.normLuc ? storesByNormLuc.get(row.normLuc) : undefined;
+        const r = row.rowNum;
+        const readCell = findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base, r);
+        const virtCell = findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base + 2, r);
+        const adjCell = findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base + 3, r);
+
+        // Garante fórmulas padrão na linha da loja
+        setCellFormula(
+          sheetData,
+          doc,
+          base + 4,
+          r,
+          `IF(${readCol}${r}-${prevReadCol}${r}<0,${virtCol}${r},IF(${virtCol}${r}="",IF(${adjCol}${r}="",((${readCol}${r}-${prevReadCol}${r})*${multCol}${r}),((${readCol}${r}-${prevReadCol}${r})*${adjCol}${r})*${multCol}${r}),${virtCol}${r}))`,
+          0
+        );
+        setCellFormula(sheetData, doc, base + 5, r, `IFERROR((${totCol}${r}/${prevTotRefPrefix}${r})-1,0)`, 0);
+        setCellFormula(sheetData, doc, base + 6, r, `IFERROR(${consCol}${r}*${totCol}$27,"")`, 0);
+        setCellFormula(sheetData, doc, base + 8, r, `IF(${custoCol}${r}+${fluxCol}${r}<0,"",${custoCol}${r}+${fluxCol}${r})`, 0);
+
+        let cons = 0;
+        if (store) {
+          const rObj = normalizeStoreReading(readings[store.id]);
+          const rPrev = normalizeStoreReading(prevReadings[store.id]);
+          const mult = Number(rObj?.constant ?? 1) || 1;
+          const adjVal = rObj?.adjustment !== undefined && rObj?.adjustment !== null && Number(rObj.adjustment) !== 1 && Number(rObj.adjustment) !== 0
+            ? Number(rObj.adjustment)
+            : null;
+          setCellNumber(sheetData, doc, base + 1, r, mult);
+          if (adjVal !== null) setCellNumber(sheetData, doc, base + 3, r, adjVal);
+          else clearCellContent(adjCell);
+
+          const fluxVal = Number(rObj?.fluxoCost ?? 0);
+          if (fluxVal !== 0) setCellNumber(sheetData, doc, base + 7, r, fluxVal);
+          else clearCellContent(findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base + 7, r));
+
+          const hasCurr = rObj?.reading !== undefined && rObj?.reading !== null;
+          const hasManual = rObj?.virtual !== undefined && rObj?.virtual !== null;
+          const prevRead = rPrev?.reading !== undefined && rPrev?.reading !== null
+            ? Number(rPrev.reading)
+            : this.getCellNumericValue(
+                m === 0 && prevYearDoc ? prevYearDoc : doc,
+                m === 0 ? 3 : energiaMonthBaseCol(m - 1),
+                r
+              );
+
+          if (hasCurr) {
+            const currRead = Number(rObj!.reading);
+            setCellNumber(sheetData, doc, base, r, currRead);
+            if (hasManual) {
+              cons = Number(rObj!.virtual);
+              setCellNumber(sheetData, doc, base + 2, r, cons);
+            } else if (currRead < prevRead) {
+              const digits = Math.max(5, String(Math.floor(prevRead)).length);
+              const rawRollover = Math.pow(10, digits) - prevRead + currRead;
+              cons = rawRollover >= 0 ? rawRollover * mult * (adjVal ?? 1) : 0;
+              setCellNumber(sheetData, doc, base + 2, r, cons);
+            } else {
+              clearCellContent(virtCell);
+              cons = (currRead - prevRead) * mult * (adjVal ?? 1);
+            }
+          } else if (hasManual) {
+            clearCellContent(readCell);
+            cons = Number(rObj!.virtual);
+            setCellNumber(sheetData, doc, base + 2, r, cons);
+          } else {
+            clearCellContent(readCell);
+            clearCellContent(virtCell);
+          }
+        } else {
+          const existingRead = readCell.getElementsByTagName('v')[0]?.textContent;
+          if (existingRead !== undefined && existingRead !== '') {
+            cons = this.getCellNumericValue(doc, base + 4, r);
+          }
+        }
+
+        rowConsMap.set(r, cons);
+        sumLojistasKwh += cons;
+        setFormulaCachedValue(sheetData, doc, base + 4, r, cons);
+      }
+
+      // 5. Segunda passada: Custo R$, Custo Total e Var (%)
+      let sumTotRS = 0;
+      for (const row of rows) {
+        const r = row.rowNum;
+        const cons = rowConsMap.get(r) ?? 0;
+        const custoRS = cons * unitPrice;
+        const flux = this.getCellNumericValue(doc, base + 7, r);
+        const totRS = custoRS + flux;
+        sumTotRS += totRS;
+
+        setFormulaCachedValue(sheetData, doc, base + 6, r, custoRS);
+        setFormulaCachedValue(sheetData, doc, base + 8, r, totRS);
+
+        const prevTotRS = this.getCellNumericValue(
+          m === 0 && prevYearDoc ? prevYearDoc : doc,
+          m === 0 ? energiaMonthBaseCol(11) + 8 : energiaMonthBaseCol(m - 1) + 8,
+          r
+        );
+        const varPct = prevTotRS === 0 ? 0 : totRS / prevTotRS - 1;
+        setFormulaCachedValue(sheetData, doc, base + 5, r, varPct);
+      }
+
+      // 6. Resumo (linhas 28..36)
+      const commonKwh = Math.max(0, totalCons - acKwh - sumLojistasKwh);
+      const commonRS = commonKwh * unitPrice;
+      const acRS = acKwh * unitPrice;
+
+      setCellFormula(sheetData, doc, base + 7, 28, `${totCol}30*${totCol}27`, commonRS);
+      setFormulaCachedValue(sheetData, doc, base + 8, 28, commonRS);
+      setCellFormula(sheetData, doc, base + 3, 29, `IFERROR(${totCol}28/${totCol}25,0)`, totalCost > 0 ? commonRS / totalCost : 0);
+      setCellFormula(
+        sheetData,
+        doc,
+        base + 3,
+        30,
+        `IF(${totCol}26-${totCol}33-${totCol}36<0,0,${totCol}26-${totCol}33-${totCol}36)`,
+        commonKwh
+      );
+      setFormulaCachedValue(sheetData, doc, base + 8, 30, commonKwh);
+      setCellFormula(sheetData, doc, base + 7, 31, `${totCol}33*${totCol}27`, acRS);
+      setFormulaCachedValue(sheetData, doc, base + 8, 31, acRS);
+      setCellFormula(sheetData, doc, labelColIdx, 32, `IFERROR(${totCol}31/${totCol}25,0)`, totalCost > 0 ? acRS / totalCost : 0);
+      setCellFormula(
+        sheetData,
+        doc,
+        base + 7,
+        34,
+        `SUM(${totCol}${ENERGIA_FIRST_STORE_ROW}:${totCol}${ENERGIA_LAST_STORE_ROW})`,
+        sumTotRS
+      );
+      setFormulaCachedValue(sheetData, doc, base + 8, 34, sumTotRS);
+      setCellFormula(sheetData, doc, base + 7, 35, `IFERROR(${totCol}34/${totCol}25,0)`, totalCost > 0 ? sumTotRS / totalCost : 0);
+      setCellFormula(
+        sheetData,
+        doc,
+        labelColIdx,
+        36,
+        `IF(SUM(${consCol}${ENERGIA_FIRST_STORE_ROW}:${consCol}${ENERGIA_LAST_STORE_ROW})<0,0,SUM(${consCol}${ENERGIA_FIRST_STORE_ROW}:${consCol}${ENERGIA_LAST_STORE_ROW}))`,
+        sumLojistasKwh
+      );
+      setFormulaCachedValue(sheetData, doc, base + 8, 36, sumLojistasKwh);
+    }
+  }
+
+  private prepareEnergiaYear2027Sheet(
+    doc: Document,
+    doc2026: Document,
+    rows: ParsedStoreRow[],
+    storesByNormLuc: Map<string, Store>
+  ): void {
+    this.strip2026SheetArtifacts(doc);
+
+    const sheetData = doc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) return;
+
+    setCellString(sheetData, doc, 0, 1, 'RATEIO ENERGIA 2027');
+    this.updateStoreMetadata(doc, rows, storesByNormLuc);
+
+    // Coluna D (Anterior) recebe dados de Dezembro/2026
+    const decReadColIdx = energiaMonthBaseCol(11); // DK
+    const decReadCol = colIndexToLetter(decReadColIdx);
+    const decTotColIdx = decReadColIdx + 8; // DS
+
+    for (let r = 2; r <= 24; r++) {
+      setCellNumber(sheetData, doc, 3, r, this.getCellNumericValue(doc2026, decTotColIdx, r));
+    }
+    setCellFormula(sheetData, doc, 3, 25, 'SUM(D2:D20)', this.getCellNumericValue(doc2026, decTotColIdx, 25));
+    setCellFormula(sheetData, doc, 3, 26, 'SUM(D21:D24)', this.getCellNumericValue(doc2026, decTotColIdx, 26));
+    setCellFormula(sheetData, doc, 3, 27, 'IFERROR(D25/D26,0)', this.getCellNumericValue(doc2026, decTotColIdx, 27));
+    setCellNumber(sheetData, doc, 3, 28, this.getCellNumericValue(doc2026, decTotColIdx - 1, 28) || this.getCellNumericValue(doc2026, decTotColIdx, 28));
+    setCellNumber(sheetData, doc, 3, 30, this.getCellNumericValue(doc2026, decReadColIdx + 3, 30) || this.getCellNumericValue(doc2026, decTotColIdx, 30));
+    setCellNumber(sheetData, doc, 3, 31, this.getCellNumericValue(doc2026, decTotColIdx - 1, 31) || this.getCellNumericValue(doc2026, decTotColIdx, 31));
+    setCellNumber(sheetData, doc, 3, 33, this.getCellNumericValue(doc2026, decTotColIdx, 33) || this.getCellNumericValue(doc2026, decReadColIdx - 1, 33));
+    setCellNumber(sheetData, doc, 3, 34, this.getCellNumericValue(doc2026, decTotColIdx - 1, 34) || this.getCellNumericValue(doc2026, decTotColIdx, 34));
+    setCellNumber(sheetData, doc, 3, 36, this.getCellNumericValue(doc2026, decReadColIdx - 1, 36) || this.getCellNumericValue(doc2026, decTotColIdx, 36));
+
+    for (const row of rows) {
+      const decReadVal = this.getCellNumericValue(doc2026, decReadColIdx, row.rowNum);
+      setCellFormula(sheetData, doc, 3, row.rowNum, `'2026'!${decReadCol}${row.rowNum}`, decReadVal);
+    }
+
+    // Limpa os 12 meses de 2027 e atualiza fórmulas de Jan/2027 para referenciar '2026'!DS
+    for (let m = 0; m < 12; m++) {
+      const base = energiaMonthBaseCol(m);
+      const readCol = colIndexToLetter(base);
+      const multCol = colIndexToLetter(base + 1);
+      const virtCol = colIndexToLetter(base + 2);
+      const adjCol = colIndexToLetter(base + 3);
+      const consCol = colIndexToLetter(base + 4);
+      const custoCol = colIndexToLetter(base + 6);
+      const fluxCol = colIndexToLetter(base + 7);
+      const totCol = colIndexToLetter(base + 8);
+      const prevReadCol = m === 0 ? 'D' : colIndexToLetter(energiaMonthBaseCol(m - 1));
+      const prevTotRefPrefix = m === 0 ? "'2026'!DS" : colIndexToLetter(energiaMonthBaseCol(m - 1) + 8);
+      const labelColIdx = m === 0 ? 4 : base - 1;
+
+      for (let r = 2; r <= 24; r++) {
+        setCellNumber(sheetData, doc, base + 8, r, 0);
+      }
+      setCellFormula(sheetData, doc, base + 8, 25, `SUM(${totCol}2:${totCol}20)`, 0);
+      setCellNumber(sheetData, doc, base + 8, 33, 0);
+      setCellNumber(sheetData, doc, labelColIdx, 33, 0);
+      clearCachedFormulaValuesInRange(sheetData, base, base + 8, 25, 36);
+
+      for (const row of rows) {
+        const r = row.rowNum;
+        const rowEl = findOrCreateRow(sheetData, doc, r);
+        clearCellContent(findOrCreateCell(rowEl, doc, base, r));
+        clearCellContent(findOrCreateCell(rowEl, doc, base + 2, r));
+        clearCellContent(findOrCreateCell(rowEl, doc, base + 3, r));
+        clearCellContent(findOrCreateCell(rowEl, doc, base + 7, r));
+
+        setCellFormula(
+          sheetData,
+          doc,
+          base + 4,
+          r,
+          `IF(${readCol}${r}-${prevReadCol}${r}<0,${virtCol}${r},IF(${virtCol}${r}="",IF(${adjCol}${r}="",((${readCol}${r}-${prevReadCol}${r})*${multCol}${r}),((${readCol}${r}-${prevReadCol}${r})*${adjCol}${r})*${multCol}${r}),${virtCol}${r}))`,
+          0
+        );
+        setCellFormula(sheetData, doc, base + 5, r, `IFERROR((${totCol}${r}/${prevTotRefPrefix}${r})-1,0)`, 0);
+        setCellFormula(sheetData, doc, base + 6, r, `IFERROR(${consCol}${r}*${totCol}$27,"")`, 0);
+        setCellFormula(sheetData, doc, base + 8, r, `IF(${custoCol}${r}+${fluxCol}${r}<0,"",${custoCol}${r}+${fluxCol}${r})`, 0);
+      }
     }
   }
 

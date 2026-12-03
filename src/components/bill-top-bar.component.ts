@@ -243,14 +243,14 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
           }
         </button>
 
-        <!-- Botão Planilha Controladoria (Água e Gás: modelo oficial 2026 + aba 2027) -->
-        @if (utilityType === 'agua' || utilityType === 'gas') {
+        <!-- Botão Planilha Controladoria (Água, Gás e Elétrica: modelo oficial 2026 + aba 2027) -->
+        @if (utilityType === 'agua' || utilityType === 'gas' || utilityType === 'luz') {
           <button
             type="button"
             (click)="exportControladoria.emit()"
             [disabled]="isExportingControladoria"
             class="px-3.5 py-2 bg-cyan-700 hover:bg-cyan-800 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap border border-cyan-500/40"
-            [title]="'Exportar Planilha Controladoria de ' + (utilityType === 'gas' ? 'Gás' : 'Água') + ' no modelo oficial (com aba 2026 atualizada e aba 2027 comparativa)'">
+            [title]="'Exportar Planilha Controladoria de ' + (utilityType === 'gas' ? 'Gás' : utilityType === 'luz' ? 'Elétrica' : 'Água') + ' no modelo oficial (com aba 2026 atualizada e aba 2027 comparativa)'">
             @if (isExportingControladoria) {
               <span class="animate-spin text-xs">⏳</span>
               <span>Gerando...</span>

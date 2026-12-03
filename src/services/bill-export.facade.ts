@@ -181,9 +181,9 @@ export class BillExportFacade {
     }
   }
 
-  /** Exporta a Planilha Controladoria no modelo oficial (Água ou Gás, 2026 + aba 2027). */
+  /** Exporta a Planilha Controladoria no modelo oficial (Água, Gás ou Elétrica, 2026 + aba 2027). */
   async exportControladoria(
-    utilityType: 'agua' | 'gas',
+    utilityType: 'agua' | 'gas' | 'luz',
     bills: Record<string, BillData>,
     stores: Store[],
     referenceMonth?: string
@@ -192,9 +192,13 @@ export class BillExportFacade {
     this.isExportingControladoria.set(true);
     try {
       const params = { bills, stores, referenceMonth };
-      return utilityType === 'gas'
-        ? await this.controladoriaExportService.exportControladoriaGas(params)
-        : await this.controladoriaExportService.exportControladoriaAgua(params);
+      if (utilityType === 'gas') {
+        return await this.controladoriaExportService.exportControladoriaGas(params);
+      }
+      if (utilityType === 'luz') {
+        return await this.controladoriaExportService.exportControladoriaEnergia(params);
+      }
+      return await this.controladoriaExportService.exportControladoriaAgua(params);
     } catch (err) {
       console.error('Erro ao exportar Planilha Controladoria:', err);
       if (typeof alert === 'function') {

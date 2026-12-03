@@ -1512,7 +1512,7 @@ export class BillCalculatorFacade {
 
   async exportControladoria() {
     const type = this.utilityType();
-    if (type !== 'agua' && type !== 'gas') return;
+    if (type !== 'agua' && type !== 'gas' && type !== 'luz') return;
     await this.billExportFacade.exportControladoria(
       type,
       this.historyService.getAllData(),
