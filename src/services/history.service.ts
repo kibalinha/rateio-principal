@@ -229,11 +229,12 @@ export class HistoryService implements OnDestroy {
             prev.virtual !== r.virtual ||
             prev.calculatedConsumption !== r.calculatedConsumption ||
             prev.isJustified !== r.isJustified ||
-            prev.hasPhoto !== r.hasPhoto ||
             prev.note !== r.note;
+          // Não carimba updatedAtMs novo apenas por reconciliação visual de hasPhoto em leitura zerada
+          const prevTs = prev && typeof prev === 'object' ? prev.updatedAtMs : undefined;
           stampedReadings[storeId] = {
             ...r,
-            updatedAtMs: changed ? nowMs : (r.updatedAtMs ?? prev.updatedAtMs ?? nowMs)
+            updatedAtMs: changed ? nowMs : (r.updatedAtMs ?? prevTs ?? nowMs)
           };
         } else {
           stampedReadings[storeId] = r;
@@ -271,9 +272,28 @@ export class HistoryService implements OnDestroy {
       console.error('Error saving bill to IndexedDB:', err);
     });
 
-    // Sincroniza em nuvem no Supabase (sem gravar _pendingSync: true no JSON remoto)
+    // Sincroniza em nuvem no Supabase (sem gravar _pendingSync: true no JSON remoto).
+    // Se houver refresh da nuvem em andamento (ex.: app recém-aberto no celular), aguarda e
+    // mescla antes de enviar para impedir sobrescrita cega com cache local antigo.
     const { _pendingSync: _omitPending, ...cloudPayload } = updated;
-    this.supabase.syncBill(type, month, cloudPayload as BillData).then(success => {
+    const pushToCloud = async () => {
+      let payloadToSync: BillData = cloudPayload as BillData;
+      if (this.refreshInFlightPromise) {
+        await this.refreshInFlightPromise.catch(() => {});
+        const latestAfterRefresh = this.billsSignal()[key];
+        if (latestAfterRefresh && latestAfterRefresh !== updated) {
+          const { merged } = mergeBillData(payloadToSync, latestAfterRefresh);
+          const { _pendingSync: _drop, ...cleanMerged } = merged as SyncAwareBillData;
+          payloadToSync = {
+            ...cleanMerged,
+            version: Math.max(payloadToSync.version || 0, latestAfterRefresh.version || 0) + 1
+          };
+        }
+      }
+      return this.supabase.syncBill(type, month, payloadToSync);
+    };
+
+    pushToCloud().then(success => {
       if (success) {
         let updatedSignal = false;
         this.billsSignal.update(curr => {

@@ -80,6 +80,8 @@ export class BillCalculatorFacade {
   readonly saveStatus = signal<'saved' | 'saving' | 'error'>('saved');
   isProgrammaticLoading = true;
   isSaving = false;
+  hasPendingLocalEdits = false;
+  private suppressAutoSaveFromReconcile = false;
   autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Export State (delegado ao BillExportFacade)
@@ -463,6 +465,9 @@ export class BillCalculatorFacade {
       getTableData: () => this.tableData(),
       getReadingsForUtility: type => this.readings()[type],
       replaceReadingsForUtility: (type, updatedMap) => {
+        // Reconciliação de metadados visuais de fotos (hasPhoto/photoTimestamp) não é edição do usuário
+        // e nunca deve disparar auto-save nem sobrescrever leituras na nuvem.
+        this.suppressAutoSaveFromReconcile = true;
         this.readings.update(curr => ({ ...curr, [type]: updatedMap }));
       },
       updateDetailedReading: (storeId, field, value) => this.updateDetailedReading(storeId, field, value),
@@ -516,9 +521,14 @@ export class BillCalculatorFacade {
       this.readings();
 
       untracked(() => {
+        if (this.suppressAutoSaveFromReconcile) {
+          this.suppressAutoSaveFromReconcile = false;
+          return;
+        }
         if (this.isProgrammaticLoading) return;
         if (!this.authService.canEditReadings()) return;
 
+        this.hasPendingLocalEdits = true;
         this.saveStatus.set('saving');
         if (this.autoSaveTimer) {
           clearTimeout(this.autoSaveTimer);
@@ -559,12 +569,20 @@ export class BillCalculatorFacade {
   }
 
   flushAutoSave() {
+    const hadPending = this.hasPendingLocalEdits || this.autoSaveTimer !== null;
     if (this.autoSaveTimer) {
       clearTimeout(this.autoSaveTimer);
       this.autoSaveTimer = null;
     }
-    if (!this.isProgrammaticLoading && this.authService.canEditReadings()) {
+    if (hadPending && !this.isProgrammaticLoading && this.authService.canEditReadings()) {
       this.internalSave();
+    }
+  }
+
+  refreshFromCloudOnResume() {
+    if (this.isSaving || this.hasPendingLocalEdits) return;
+    if (typeof this.historyService?.refreshBillsFromSupabase === 'function') {
+      this.historyService.refreshBillsFromSupabase().catch(() => {});
     }
   }
 
@@ -757,6 +775,7 @@ export class BillCalculatorFacade {
   internalSave() {
     if (!this.authService.canEditReadings()) return;
     if (this.isProgrammaticLoading) return;
+    this.hasPendingLocalEdits = false;
     this.isSaving = true;
     this.dataLoaded.set(true);
 
@@ -825,6 +844,8 @@ export class BillCalculatorFacade {
 
   loadDataForCurrentSelection() {
     this.isProgrammaticLoading = true;
+    this.hasPendingLocalEdits = false;
+    this.suppressAutoSaveFromReconcile = false;
     if (this.autoSaveTimer) {
       clearTimeout(this.autoSaveTimer);
       this.autoSaveTimer = null;
@@ -1284,6 +1305,7 @@ export class BillCalculatorFacade {
     }
 
     this.dataLoaded.set(true);
+    this.hasPendingLocalEdits = true;
 
     const type = this.utilityType();
     const cleanValue = sanitizeReadingFieldValue(field, value, type);

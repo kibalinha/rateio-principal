@@ -246,6 +246,120 @@ describe('Storage Quota & Optimistic Concurrency Control (Passo D)', () => {
       expect(shouldSyncRemote).toBe(false);
     });
 
+    it('nunca deve deixar leitura zerada apenas com hasPhoto (celular desatualizado) sobrescrever leitura numérica já processada', () => {
+      const staleMobileBill: BillData = {
+        costItems: [],
+        consumptionInput: { bss1: 0, bss2: 0, bss3: 0, bss4: 0 },
+        acInput: 0,
+        lastUpdated: '2026-12-04T17:07:52.752Z',
+        version: 796, // Celular com versão e timestamp mais novos
+        lastModifiedMs: 1796404072752,
+        readings: {
+          'live-1097': {
+            reading: 0,
+            constant: 1,
+            adjustment: 1,
+            calculatedConsumption: 0,
+            hasPhoto: true,
+            photoTimestamp: '2026-12-04T03:31:09.964Z',
+            updatedAtMs: 1796404072752
+          }
+        }
+      };
+
+      const desktopOcrBill: BillData = {
+        costItems: [],
+        consumptionInput: { bss1: 0, bss2: 0, bss3: 0, bss4: 0 },
+        acInput: 0,
+        lastUpdated: '2026-12-04T15:41:05.180Z',
+        version: 795,
+        lastModifiedMs: 1796398865180,
+        readings: {
+          'live-1097': {
+            reading: 619053,
+            constant: 1,
+            adjustment: 1,
+            calculatedConsumption: 1022,
+            hasPhoto: false,
+            updatedAtMs: 1796398865180
+          }
+        }
+      };
+
+      const { merged } = mergeBillData(staleMobileBill, desktopOcrBill);
+      const mergedLive = merged.readings['live-1097'] as any;
+      expect(mergedLive.reading).toBe(619053);
+      expect(mergedLive.hasPhoto).toBe(true);
+      expect(mergedLive.photoTimestamp).toBe('2026-12-04T03:31:09.964Z');
+    });
+
+    it('deve aguardar refresh da nuvem em andamento antes de enviar saveBill ao Supabase para evitar sobrescrita cega', async () => {
+      const storageMap = new Map<string, string>();
+      (globalThis as any).localStorage = {
+        getItem: (k: string) => storageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => storageMap.set(k, String(v)),
+        removeItem: (k: string) => storageMap.delete(k),
+        clear: () => storageMap.clear(),
+        get length() { return storageMap.size; },
+        key: (i: number) => Array.from(storageMap.keys())[i] ?? null
+      };
+
+      let resolveRemoteFetch!: (val: Record<string, BillData>) => void;
+      const remoteFetchPromise = new Promise<Record<string, BillData>>(resolve => {
+        resolveRemoteFetch = resolve;
+      });
+      const syncBillMock = vi.fn().mockResolvedValue(true);
+
+      const service = new HistoryService();
+      (service as any).indexedDb = { clientSessionId: 'mobile-1', saveBill: vi.fn().mockResolvedValue(undefined) };
+      (service as any).supabase = {
+        subscribeToBills: vi.fn(),
+        fetchAllBills: vi.fn().mockReturnValue(remoteFetchPromise),
+        syncBill: syncBillMock
+      };
+
+      // Dispara refresh inicial (como ao abrir no celular)
+      const refreshPromise = service.refreshBillsFromSupabase();
+
+      // Antes de o refresh terminar, salva cache antigo com leitura zerada + hasPhoto
+      service.saveBill('luz', '2026-12', {
+        costItems: [],
+        consumptionInput: { bss1: 0, bss2: 0, bss3: 0, bss4: 0 },
+        acInput: 0,
+        lastUpdated: '2026-12-04T17:07:52.000Z',
+        version: 10,
+        readings: {
+          'live-1097': { reading: 0, constant: 1, adjustment: 1, calculatedConsumption: 0, hasPhoto: true }
+        }
+      });
+
+      expect(syncBillMock).not.toHaveBeenCalled();
+
+      // Nuvem responde com a leitura real 619053
+      resolveRemoteFetch({
+        'luz_2026-12': {
+          costItems: [],
+          consumptionInput: { bss1: 0, bss2: 0, bss3: 0, bss4: 0 },
+          acInput: 0,
+          lastUpdated: '2026-12-04T15:41:05.000Z',
+          version: 20,
+          lastModifiedMs: 1796398865180,
+          readings: {
+            'live-1097': { reading: 619053, constant: 1, adjustment: 1, calculatedConsumption: 1022, hasPhoto: true, updatedAtMs: 1796398865180 }
+          }
+        }
+      });
+
+      await refreshPromise;
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(syncBillMock).toHaveBeenCalled();
+      const pushedBill = syncBillMock.mock.calls[syncBillMock.mock.calls.length - 1][2] as BillData;
+      expect((pushedBill.readings['live-1097'] as any).reading).toBe(619053);
+      expect(pushedBill.version).toBeGreaterThan(20);
+    });
+
     it('deve fazer merge por loja em HistoryService.refreshBillsFromSupabase e re-sincronizar leitura local preservada', async () => {
       const storageMap = new Map<string, string>();
       (globalThis as any).localStorage = {

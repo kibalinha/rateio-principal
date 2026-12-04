@@ -518,8 +518,11 @@ export class BillCalculatorComponent implements OnDestroy {
 
   @HostListener('document:visibilitychange')
   onVisibilityChange() {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    if (typeof document === 'undefined') return;
+    if (document.visibilityState === 'hidden') {
       this.facade.flushAutoSave();
+    } else if (document.visibilityState === 'visible') {
+      this.facade.refreshFromCloudOnResume();
     }
   }
 
