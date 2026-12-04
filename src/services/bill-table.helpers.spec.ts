@@ -9,7 +9,11 @@ import {
   filterAndSortBillRows,
   getPreviousMonthString
 } from './bill-table.helpers';
-import { computeBillDistributionTotals, computeFieldReadingStats } from './bill-calculator.helpers';
+import {
+  buildReadingsToSave,
+  computeBillDistributionTotals,
+  computeFieldReadingStats
+} from './bill-calculator.helpers';
 import { Store, StoreReading } from '../models';
 
 describe('bill-table.helpers', () => {
@@ -316,5 +320,61 @@ describe('bill-table.helpers', () => {
     expect(rows[0].virtual).toBeUndefined();
     expect(rows[0].consumption).toBeCloseTo(50, 4);
     expect(rows[1].consumption).toBeCloseTo(50, 4);
+  });
+
+  it('herda a constante do medidor do mês anterior em meses novos e preserva ao salvar', () => {
+    // Mês novo (ex.: 2027-01) sem leituras salvas ainda para s1 e s2
+    const readings = new Map<string, StoreReading>();
+    const prevReadings = new Map([
+      ['s1', { reading: 1000, consumption: 600, cost: 500, month: '2026-12', constant: 60 }],
+      ['s2', { reading: 500, consumption: 1000, cost: 800, month: '2026-12', constant: 1000 }]
+    ]);
+
+    const rows = buildBillTableRows({
+      stores,
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+
+    expect(rows[0].constant).toBe(60);
+    expect(rows[1].constant).toBe(1000);
+
+    // Ao salvar a fatura do novo mês, as constantes herdadas ficam gravadas
+    const saved = buildReadingsToSave({
+      readingsMap: readings,
+      tableData: rows,
+      existingStoreIds: new Set(['s1', 's2'])
+    });
+    expect(saved['s1'].constant).toBe(60);
+    expect(saved['s2'].constant).toBe(1000);
+
+    // Se o usuário sobrescrever explicitamente no mês atual (ex.: troca de medidor), prevalece o novo valor
+    const overridden = new Map<string, StoreReading>([
+      ['s1', { reading: 1010, constant: 40, adjustment: 1, calculatedConsumption: 0 }]
+    ]);
+    const rowsOverridden = buildBillTableRows({
+      stores,
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: overridden,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+    expect(rowsOverridden[0].constant).toBe(40);
+    expect(rowsOverridden[0].consumption).toBe(400); // (1010 - 1000) * 40
+    expect(rowsOverridden[1].constant).toBe(1000);
   });
 });

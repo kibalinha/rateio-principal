@@ -248,6 +248,7 @@ export function buildReadingsToSave(params: {
     const original = readingsMap.get(row.storeId) || createDefaultReading();
     readingsToSave[row.storeId] = {
       ...original,
+      constant: row.constant,
       luc: row.luc,
       contrato: row.contrato,
       storeName: row.storeName,

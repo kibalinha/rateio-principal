@@ -373,9 +373,9 @@ export class HistoryService implements OnDestroy {
    * Se uma loja esteve desativada ou sem medição por um ou mais meses, faz a busca retroativa no histórico
    * para encontrar a última medição real gravada no relógio, evitando que ela seja cobrada com valor absoluto.
    */
-  getLastValidReadings(type: string, currentMonth: string): Map<string, { reading: number; consumption: number; cost?: number; month: string }> {
+  getLastValidReadings(type: string, currentMonth: string): Map<string, { reading: number; consumption: number; cost?: number; month: string; constant?: number }> {
     const allData = this.billsSignal();
-    const result = new Map<string, { reading: number; consumption: number; cost?: number; month: string }>();
+    const result = new Map<string, { reading: number; consumption: number; cost?: number; month: string; constant?: number }>();
 
     // Mapeamentos multidimensionais de lojas para permitir busca e fallback por ID, LUC, Contrato e Nome
     const allStores = this.getAllStoresFallback();
@@ -503,13 +503,18 @@ export class HistoryService implements OnDestroy {
         let reading = 0;
         let consumption = 0;
         let cost = 0;
+        let recConstant: number | undefined = undefined;
         if (typeof r === 'object' && r !== null) {
           const rec = r as LegacyStoreReading;
           reading = Number(rec.reading) || 0;
           consumption = Number(rec.calculatedConsumption ?? rec.consumption) || 0;
           const rawCons = Number(rec.rawConsumption) || 0;
           const consToCheck = rawCons > 0 ? rawCons : consumption;
-          const c = Number(rec.constant) || 1;
+          const parsedConst = Number(rec.constant);
+          const c = (Number.isFinite(parsedConst) && parsedConst > 0) ? parsedConst : 1;
+          if (Number.isFinite(parsedConst) && parsedConst > 0) {
+            recConstant = parsedConst;
+          }
           const adj = Number(rec.adjustment) || (type === 'gas' ? 1.347 : 1);
           const fcm = type === 'gas' ? (Number(rec.fcm) || 1.0727) : 1;
           const hasVirtual = rec.virtual !== undefined && rec.virtual !== null && String(rec.virtual) !== '';
@@ -550,9 +555,20 @@ export class HistoryService implements OnDestroy {
         const storeName = recObj ? (recObj.storeName || recObj.name) : undefined;
         const normName = storeName ? normalizeStoreName(storeName) : (idToName.get(storeId) || '');
 
+        const inheritedConstant =
+          (existing?.constant && existing.constant > 0)
+            ? existing.constant
+            : recConstant;
+
         const hasValidData = reading > 0 || consumption > 0 || cost > 0;
         if (hasValidData) {
-          const entry = { reading, consumption, cost, month: isBaselinePointerOnlyMonth ? '' : m };
+          const entry = {
+            reading,
+            consumption,
+            cost,
+            month: isBaselinePointerOnlyMonth ? '' : m,
+            ...(inheritedConstant !== undefined ? { constant: inheritedConstant } : {})
+          };
           result.set(storeId, entry);
 
           if (normLuc) {
@@ -563,7 +579,8 @@ export class HistoryService implements OnDestroy {
             for (const peerId of peerIds) {
               const peerExisting = result.get(peerId);
               if (!peerExisting || (peerExisting.reading === 0 && reading > 0)) {
-                result.set(peerId, entry);
+                const peerConstant = (peerExisting?.constant && peerExisting.constant > 0) ? peerExisting.constant : entry.constant;
+                result.set(peerId, peerConstant !== undefined ? { ...entry, constant: peerConstant } : entry);
               }
             }
           }
@@ -575,7 +592,8 @@ export class HistoryService implements OnDestroy {
             for (const peerId of peerIds) {
               const peerExisting = result.get(peerId);
               if (!peerExisting || (peerExisting.reading === 0 && reading > 0)) {
-                result.set(peerId, entry);
+                const peerConstant = (peerExisting?.constant && peerExisting.constant > 0) ? peerExisting.constant : entry.constant;
+                result.set(peerId, peerConstant !== undefined ? { ...entry, constant: peerConstant } : entry);
               }
             }
           }
@@ -593,7 +611,8 @@ export class HistoryService implements OnDestroy {
             for (const peerId of peerIds) {
               const peerExisting = result.get(peerId);
               if (!peerExisting || (peerExisting.reading === 0 && reading > 0)) {
-                result.set(peerId, entry);
+                const peerConstant = (peerExisting?.constant && peerExisting.constant > 0) ? peerExisting.constant : entry.constant;
+                result.set(peerId, peerConstant !== undefined ? { ...entry, constant: peerConstant } : entry);
               }
             }
           }
@@ -604,8 +623,23 @@ export class HistoryService implements OnDestroy {
             }
           }
         } else if (!existing) {
-          // Registra provisoriamente 0 com o mês mais recente caso nenhum mês anterior tenha leitura
-          result.set(storeId, { reading: 0, consumption: 0, cost: 0, month: m });
+          // Registra provisoriamente 0 com o mês mais recente caso nenhum mês anterior tenha leitura,
+          // preservando a constante configurada no medidor para herança nos meses seguintes.
+          const zeroEntry = {
+            reading: 0,
+            consumption: 0,
+            cost: 0,
+            month: m,
+            ...(recConstant !== undefined ? { constant: recConstant } : {})
+          };
+          result.set(storeId, zeroEntry);
+          if (recConstant !== undefined && recConstant !== 1) {
+            if (normLuc && !result.has(`luc:${normLuc}`)) result.set(`luc:${normLuc}`, zeroEntry);
+            if (normContrato && !result.has(`contrato:${normContrato}`)) result.set(`contrato:${normContrato}`, zeroEntry);
+            if (normLuc && normContrato && !result.has(`luc_contrato:${normLuc}_${normContrato}`)) {
+              result.set(`luc_contrato:${normLuc}_${normContrato}`, zeroEntry);
+            }
+          }
         }
       }
     }

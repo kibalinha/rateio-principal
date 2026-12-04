@@ -24,6 +24,7 @@ import {
   filterAndSortBillRows,
   getPreviousMonthString,
   isBillRowCompleted,
+  resolvePreviousReading,
   sanitizeReadingFieldValue
 } from './bill-table.helpers';
 import {
@@ -639,6 +640,19 @@ export class BillCalculatorFacade {
     return getUtilityUnit(this.utilityType());
   }
 
+  private createDefaultReadingForStore(storeId: string): StoreReading {
+    const base = createDefaultReading();
+    const store = this.storeService.stores().find(s => s.id === storeId);
+    const prevEntry = store
+      ? resolvePreviousReading(store, this.previousReadings())
+      : this.previousReadings().get(storeId);
+    const inheritedConst = Number(prevEntry?.constant);
+    if (Number.isFinite(inheritedConst) && inheritedConst > 0) {
+      base.constant = inheritedConst;
+    }
+    return base;
+  }
+
   formatPtBr(value: number | null | undefined): string {
     return formatPtBrInput(value, 4);
   }
@@ -685,7 +699,7 @@ export class BillCalculatorFacade {
       const resolvedId = ensured.resolvedIds[idx] || item.storeId;
       if (!resolvedId) return;
 
-      const current = currentReadingsMap.get(resolvedId) || createDefaultReading();
+      const current = currentReadingsMap.get(resolvedId) || this.createDefaultReadingForStore(resolvedId);
       const readingChanged = item.reading !== current.reading;
       const updated: StoreReading = {
         ...current,
@@ -1193,7 +1207,7 @@ export class BillCalculatorFacade {
 
     this.readings.update(curr => {
       const map = new Map(curr[type] as Map<string, StoreReading>);
-      const currentData = map.get(storeId) || createDefaultReading();
+      const currentData = map.get(storeId) || this.createDefaultReadingForStore(storeId);
       map.set(storeId, {
         ...currentData,
         reading: newReading,
@@ -1219,7 +1233,7 @@ export class BillCalculatorFacade {
     this.readings.update(curr => {
       const map = new Map(curr[type] as Map<string, StoreReading>);
       for (const item of pendingFrequent) {
-        const currentData = map.get(item.storeId) || createDefaultReading();
+        const currentData = map.get(item.storeId) || this.createDefaultReadingForStore(item.storeId);
         const reason = item.learnedReason || 'Loja Fechada / Sem Consumo Recorrente';
         map.set(item.storeId, {
           ...currentData,
@@ -1281,7 +1295,7 @@ export class BillCalculatorFacade {
     const type = this.utilityType();
     this.readings.update(curr => {
       const map = new Map(curr[type] as Map<string, StoreReading>);
-      const currentData = map.get(storeId) || createDefaultReading();
+      const currentData = map.get(storeId) || this.createDefaultReadingForStore(storeId);
       map.set(storeId, { ...currentData, note: noteText });
       return { ...curr, [type]: map };
     });
@@ -1312,7 +1326,7 @@ export class BillCalculatorFacade {
 
     this.readings.update(curr => {
       const map = new Map(curr[type] as Map<string, StoreReading>);
-      const currentData = map.get(storeId) || createDefaultReading();
+      const currentData = map.get(storeId) || this.createDefaultReadingForStore(storeId);
       const newData: StoreReading = { ...currentData, [field]: cleanValue };
       if (field === 'reading') {
         newData.anomalyConfirmed = false;
@@ -1403,7 +1417,7 @@ export class BillCalculatorFacade {
     const type = this.utilityType();
     this.readings.update(curr => {
       const map = new Map(curr[type] as Map<string, StoreReading>);
-      const currentData = map.get(storeId) || createDefaultReading();
+      const currentData = map.get(storeId) || this.createDefaultReadingForStore(storeId);
       map.set(storeId, { ...currentData, excludedFromBill: !currentData.excludedFromBill });
       return { ...curr, [type]: map };
     });

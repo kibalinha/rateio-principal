@@ -27,6 +27,7 @@ export interface PreviousReadingEntry {
   consumption: number;
   cost?: number;
   month?: string;
+  constant?: number;
 }
 
 export interface BuildBillTableRowsParams {
@@ -260,7 +261,8 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
       let fcm = 1;
       let fluxoCost = 0;
 
-      const data = readingsMap.get(store.id) || createDefaultReading();
+      const savedReading = readingsMap.get(store.id);
+      const data = savedReading || createDefaultReading();
       const prevData = resolvePreviousReading(store, prevReadings);
 
       const currentReadingNum = Number(data.reading);
@@ -270,8 +272,14 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
       const prevConsumption = Number.isFinite(prevData.consumption) ? prevData.consumption : 0;
       const prevCost = Number.isFinite(prevData.cost) ? (prevData.cost || 0) : 0;
       const prevReadingMonth = prevData.month || '';
-      const constNum = Number(data.constant);
-      const constant = Number.isFinite(constNum) && constNum > 0 ? constNum : 1;
+      const constNum = savedReading !== undefined ? Number(savedReading.constant) : NaN;
+      const inheritedConstNum = Number(prevData.constant);
+      const constant =
+        Number.isFinite(constNum) && constNum > 0
+          ? constNum
+          : Number.isFinite(inheritedConstNum) && inheritedConstNum > 0
+            ? inheritedConstNum
+            : 1;
 
       virtual = parseOptionalVirtual(data.virtual);
 

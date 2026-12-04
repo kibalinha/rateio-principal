@@ -218,21 +218,55 @@ describe('HistoryService - Busca Retroativa da Última Leitura Válida', () => {
       reading: 666669,
       consumption: 0,
       cost: 0,
-      month: '2026-10'
+      month: '2026-10',
+      constant: 1
     });
     expect(prevReadings.get('brooksfield')).toEqual({
       reading: 1286,
       consumption: 0,
       cost: 0,
-      month: '2026-10'
+      month: '2026-10',
+      constant: 1000
     });
     // Sephora tinha consumo virtual explícito (1633): deve ser mantido
     expect(prevReadings.get('sephora')).toEqual({
       reading: 157438,
       consumption: 1633,
       cost: 0,
-      month: '2026-10'
+      month: '2026-10',
+      constant: 1
     });
+  });
+
+  it('deve propagar a constante do medidor configurada em dezembro para meses seguintes mesmo se leitura foi zero', () => {
+    service.saveBill('luz', '2026-11', {
+      costItems: [],
+      consumptionInput: { bss1: 0, bss2: 0, bss3: 0, bss4: 0 },
+      acInput: 0,
+      lastUpdated: '2026-11-30T20:00:00.000Z',
+      readings: {
+        'centro-eventos': { reading: 500, constant: 1, adjustment: 1, calculatedConsumption: 10 },
+        'mcdonalds': { reading: 80000, constant: 60, adjustment: 1, calculatedConsumption: 1200 }
+      }
+    });
+
+    // Em dezembro, Centro de Eventos ficou sem leitura (0), mas já teve constante 1000 ajustada
+    service.saveBill('luz', '2026-12', {
+      costItems: [],
+      consumptionInput: { bss1: 0, bss2: 0, bss3: 0, bss4: 0 },
+      acInput: 0,
+      lastUpdated: '2026-12-04T15:00:00.000Z',
+      readings: {
+        'centro-eventos': { reading: 0, constant: 1000, adjustment: 1, calculatedConsumption: 0 },
+        'mcdonalds': { reading: 81767, constant: 60, adjustment: 1, calculatedConsumption: 106020 }
+      }
+    });
+
+    const janPrev = service.getLastValidReadings('luz', '2027-01');
+    expect(janPrev.get('mcdonalds')?.constant).toBe(60);
+    expect(janPrev.get('mcdonalds')?.reading).toBe(81767);
+    expect(janPrev.get('centro-eventos')?.constant).toBe(1000);
+    expect(janPrev.get('centro-eventos')?.reading).toBe(500);
   });
 });
 
