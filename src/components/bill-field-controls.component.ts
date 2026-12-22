@@ -33,7 +33,7 @@ export interface FieldStatsSummary {
           </span>
         </h2>
         <p class="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-          Preencha as leituras em campo ou confira o rateio mensal.
+          {{ isViewer ? 'Consulta executiva do rateio mensal (somente leitura).' : 'Preencha as leituras em campo ou confira o rateio mensal.' }}
         </p>
       </div>
 
@@ -67,7 +67,7 @@ export interface FieldStatsSummary {
          </button>
 
          <!-- Botão OCR em Lote / Reprocessar Fotos (sempre visível quando houver fotos no mês) -->
-         @if (totalPhotosCount > 0 && !isLocked) {
+         @if (!isViewer && totalPhotosCount > 0 && !isLocked) {
             <button type="button" (click)="openBatchOcr.emit()"
                class="text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                title="Processar ou reprocessar todas as fotos deste mês com IA (mesmo sem pendências)">
@@ -180,7 +180,7 @@ export interface FieldStatsSummary {
     <div class="p-3.5 md:p-4 bg-slate-50/80 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 transition-colors">
 
       <!-- CELEBRAÇÃO VISUAL DE 100% DAS LOJAS LIDAS -->
-      @if (fieldStats.pending === 0 && fieldStats.total > 0) {
+      @if (!isViewer && fieldStats.pending === 0 && fieldStats.total > 0) {
         <div class="p-3.5 sm:p-4 bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-emerald-500/15 border border-emerald-400/40 rounded-2xl flex items-center justify-between gap-3 shadow-xs animate-fade-in animate-shimmer">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center text-xl shadow-md shrink-0">
@@ -207,6 +207,7 @@ export interface FieldStatsSummary {
       }
 
       <!-- Progress Bar & Mode Toggle -->
+      @if (!isViewer) {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div class="flex-1">
           <div class="flex justify-between items-center text-xs mb-1.5">
@@ -298,6 +299,7 @@ export interface FieldStatsSummary {
           }
         </div>
       </div>
+      }
 
       <!-- Search Bar, Status Filter Chips & Sort Selector -->
       <div class="flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-3">
@@ -494,14 +496,16 @@ export interface FieldStatsSummary {
               </div>
 
               <div class="flex items-center gap-2 flex-wrap">
-                <button type="button"
-                  (click)="openHighVariationReview.emit()"
-                  [disabled]="(fieldStats.highVariation ?? 0) === 0"
-                  class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-                  [title]="'Revisar 1 a 1 as lojas com variação acima de ±' + highVariationThresholdPct + '%'">
-                  <span>🔍</span>
-                  <span>Revisar 1 a 1</span>
-                </button>
+                @if (!isViewer) {
+                  <button type="button"
+                    (click)="openHighVariationReview.emit()"
+                    [disabled]="(fieldStats.highVariation ?? 0) === 0"
+                    class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                    [title]="'Revisar 1 a 1 as lojas com variação acima de ±' + highVariationThresholdPct + '%'">
+                    <span>🔍</span>
+                    <span>Revisar 1 a 1</span>
+                  </button>
+                }
 
                 <button type="button"
                   (click)="copyExecutiveSummary.emit()"
@@ -511,14 +515,16 @@ export interface FieldStatsSummary {
                   <span>{{ summaryCopied ? 'Resumo copiado' : 'Copiar resumo' }}</span>
                 </button>
 
-                <button type="button"
-                  (click)="openAiPreAudit.emit()"
-                  [disabled]="(fieldStats.highVariation ?? 0) === 0"
-                  class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-                  [title]="'Executar pré-auditoria com IA nas lojas filtradas com variação acima de ±' + highVariationThresholdPct + '%'">
-                  <span>🤖</span>
-                  <span>Auditar com IA</span>
-                </button>
+                @if (!isViewer) {
+                  <button type="button"
+                    (click)="openAiPreAudit.emit()"
+                    [disabled]="(fieldStats.highVariation ?? 0) === 0"
+                    class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                    [title]="'Executar pré-auditoria com IA nas lojas filtradas com variação acima de ±' + highVariationThresholdPct + '%'">
+                    <span>🤖</span>
+                    <span>Auditar com IA</span>
+                  </button>
+                }
               </div>
             </div>
           }
@@ -527,6 +533,7 @@ export interface FieldStatsSummary {
     </div>
 
     <!-- Alternador de Modos de Trabalho: Lista de Lojas vs Modo Rota Guiada -->
+    @if (!isViewer) {
     <div class="px-4 py-3 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap">
       <div class="inline-flex p-1 bg-slate-200/80 dark:bg-slate-800 rounded-xl gap-1 shadow-2xs">
         <button type="button"
@@ -565,6 +572,7 @@ export interface FieldStatsSummary {
         </div>
       </div>
     </div>
+    }
   `
 })
 export class BillFieldControlsComponent {
@@ -579,6 +587,7 @@ export class BillFieldControlsComponent {
   @Input({ required: true }) canConfigureBill = false;
   @Input({ required: true }) canConfigure = false;
   @Input({ required: true }) isAdmin = false;
+  @Input() isViewer = false;
   @Input({ required: true }) isLocked = false;
   @Input({ required: true }) activeStoresCount = 0;
   @Input({ required: true }) totalDistributedCost = 0;

@@ -120,3 +120,46 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #475569; }
   pointer-events: none;
   z-index: 10;
 }
+
+/* Modo Apresentação / Impressão limpa (PDF) */
+@media print {
+  aside,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body,
+  main {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .overflow-hidden,
+  .overflow-y-auto,
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .shadow-sm,
+  .shadow-md,
+  .shadow-lg,
+  .shadow-xl {
+    box-shadow: none !important;
+  }
+
+  table {
+    page-break-inside: auto;
+    font-size: 10px !important;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+}

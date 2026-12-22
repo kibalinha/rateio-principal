@@ -198,27 +198,32 @@ import {
                               }
 
                               <div class="relative mt-0.5">
-                                <input type="number" 
-                                   inputmode="decimal"
-                                   step="0.0001"
-                                   [ngModel]="item.currentReading" 
-                                   (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'reading', value: $event })"
-                                   (blur)="readingBlur.emit(item.storeId)"
-                                   (keyup.enter)="readingBlur.emit(item.storeId)"
-                                   [disabled]="!canEdit"
-                                   [id]="'reading-card-input-' + item.storeId"
-                                   class="w-full text-right text-xl font-mono p-2.5 border-2 rounded-xl focus:ring-2 font-bold bg-white dark:bg-slate-950 text-slate-900 dark:text-white disabled:bg-slate-100 dark:disabled:bg-slate-800 transition-colors"
-                                   [class.border-rose-500]="item.validationAlert.severity === 'critical'"
-                                   [class.ring-2]="item.validationAlert.hasAlert"
-                                   [class.ring-rose-400]="item.validationAlert.severity === 'critical'"
-                                   [class.bg-rose-50/20]="item.validationAlert.severity === 'critical'"
-                                   [class.border-amber-500]="item.validationAlert.severity === 'warning'"
-                                   [class.ring-amber-400]="item.validationAlert.severity === 'warning'"
-                                   [class.bg-amber-50/20]="item.validationAlert.severity === 'warning'"
-                                   [class.border-emerald-500]="item.isRead && !item.validationAlert.hasAlert"
-                                   [class.border-slate-300]="!item.isRead"
-                                   [class.dark:border-slate-700]="!item.isRead"
-                                   placeholder="0">
+                                @if (canEdit) {
+                                  <input type="number" 
+                                     inputmode="decimal"
+                                     step="0.0001"
+                                     [ngModel]="item.currentReading" 
+                                     (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'reading', value: $event })"
+                                     (blur)="readingBlur.emit(item.storeId)"
+                                     (keyup.enter)="readingBlur.emit(item.storeId)"
+                                     [id]="'reading-card-input-' + item.storeId"
+                                     class="w-full text-right text-xl font-mono p-2.5 border-2 rounded-xl focus:ring-2 font-bold bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition-colors"
+                                     [class.border-rose-500]="item.validationAlert.severity === 'critical'"
+                                     [class.ring-2]="item.validationAlert.hasAlert"
+                                     [class.ring-rose-400]="item.validationAlert.severity === 'critical'"
+                                     [class.bg-rose-50/20]="item.validationAlert.severity === 'critical'"
+                                     [class.border-amber-500]="item.validationAlert.severity === 'warning'"
+                                     [class.ring-amber-400]="item.validationAlert.severity === 'warning'"
+                                     [class.bg-amber-50/20]="item.validationAlert.severity === 'warning'"
+                                     [class.border-emerald-500]="item.isRead && !item.validationAlert.hasAlert"
+                                     [class.border-slate-300]="!item.isRead"
+                                     [class.dark:border-slate-700]="!item.isRead"
+                                     placeholder="0">
+                                } @else {
+                                  <div class="w-full text-right text-xl font-mono p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 font-bold text-slate-900 dark:text-white tabular-nums">
+                                    {{ item.isRead ? (item.currentReading | number:'1.0-4') : '—' }}
+                                  </div>
+                                }
                               </div>
                            </div>
                         </div>

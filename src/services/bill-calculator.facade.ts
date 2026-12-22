@@ -227,7 +227,7 @@ export class BillCalculatorFacade {
 
   readonly fieldTableData = computed(() => {
     const all = this.tableData();
-    if (this.authService.isTech()) return all.filter(item => !item.hiddenFromTech);
+    if (!this.authService.isAdmin()) return all.filter(item => !item.hiddenFromTech);
     const audience = this.audienceFilter();
     return audience === 'only_tech' ? all.filter(i => !i.hiddenFromTech) : audience === 'hidden_tech' ? all.filter(i => i.hiddenFromTech) : all;
   });

@@ -186,7 +186,7 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
         }
 
         <!-- Botão Processar OCR em Lote -->
-        @if (pendingOcrCount > 0 || isBatchOcrRunning) {
+        @if (!isViewer && (pendingOcrCount > 0 || isBatchOcrRunning)) {
           <button
             type="button"
             (click)="openBatchOcr.emit()"
@@ -352,6 +352,16 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
       </div>
     }
 
+    @if (!isLocked && isViewer) {
+      <div class="p-3 bg-blue-50/80 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200 rounded-xl border border-blue-200 dark:border-blue-800/60 flex items-center gap-2.5 text-xs shadow-2xs">
+        <span class="text-base shrink-0">🕒</span>
+        <div>
+          <strong class="font-bold">Dados preliminares:</strong>
+          <span class="ml-1 text-blue-800 dark:text-blue-300">este mês ainda está em aberto e os valores podem sofrer ajustes até o fechamento oficial pelo administrador.</span>
+        </div>
+      </div>
+    }
+
     <!-- Offline Notice Banner for Field Technicians -->
     @if (!isOnline) {
       <div class="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 text-xs shadow-xs animate-fade-in">
@@ -387,6 +397,7 @@ export class BillTopBarComponent {
   @Input({ required: true }) pendingSyncCount = 0;
   @Input({ required: true }) syncStatus = 'idle';
   @Input({ required: true }) isAdmin = false;
+  @Input() isViewer = false;
   @Input({ required: true }) canConfigureBill = false;
   @Input({ required: true }) pendingOcrCount = 0;
   @Input({ required: true }) isBatchOcrRunning = false;

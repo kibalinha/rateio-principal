@@ -259,27 +259,38 @@ import {
                       </td>
                       <td class="p-3 border-r border-slate-100 dark:border-slate-800">
                          <div class="flex flex-col gap-1">
-                            <input type="number" 
-                              step="0.0001" 
-                              inputmode="decimal"
-                              [ngModel]="item.currentReading" 
-                              (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'reading', value: $event })" 
-                              (blur)="readingBlur.emit(item.storeId)"
-                              (keyup.enter)="readingBlur.emit(item.storeId)"
-                              (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'reading' })" 
-                              [disabled]="!canEdit" 
-                              [id]="'reading-input-' + item.storeId"
-                              class="w-full text-right bg-white dark:bg-slate-950 dark:text-white border-2 rounded-lg px-2 py-1 focus:ring-2 font-mono font-black tabular-nums transition-all text-xs"
-                              [class.border-rose-500]="item.validationAlert.severity === 'critical'"
-                              [class.ring-2]="item.validationAlert.hasAlert && !item.anomalyConfirmed"
-                              [class.ring-rose-400]="item.validationAlert.severity === 'critical' && !item.anomalyConfirmed"
-                              [class.border-amber-500]="item.validationAlert.severity === 'warning' && !item.anomalyConfirmed"
-                              [class.ring-amber-400]="item.validationAlert.severity === 'warning' && !item.anomalyConfirmed"
-                              [class.border-emerald-400]="(item.isRead && !item.validationAlert.hasAlert) || item.anomalyConfirmed"
-                              [class.border-slate-300]="!item.isRead"
-                              [class.dark:border-slate-700]="!item.isRead"
-                              [title]="item.validationAlert.hasAlert ? item.validationAlert.message : ''"
-                              placeholder="0">
+                            @if (canEdit) {
+                              <input type="number" 
+                                step="0.0001" 
+                                inputmode="decimal"
+                                [ngModel]="item.currentReading" 
+                                (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'reading', value: $event })" 
+                                (blur)="readingBlur.emit(item.storeId)"
+                                (keyup.enter)="readingBlur.emit(item.storeId)"
+                                (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'reading' })" 
+                                [id]="'reading-input-' + item.storeId"
+                                class="w-full text-right bg-white dark:bg-slate-950 dark:text-white border-2 rounded-lg px-2 py-1 focus:ring-2 font-mono font-black tabular-nums transition-all text-xs"
+                                [class.border-rose-500]="item.validationAlert.severity === 'critical'"
+                                [class.ring-2]="item.validationAlert.hasAlert && !item.anomalyConfirmed"
+                                [class.ring-rose-400]="item.validationAlert.severity === 'critical' && !item.anomalyConfirmed"
+                                [class.border-amber-500]="item.validationAlert.severity === 'warning' && !item.anomalyConfirmed"
+                                [class.ring-amber-400]="item.validationAlert.severity === 'warning' && !item.anomalyConfirmed"
+                                [class.border-emerald-400]="(item.isRead && !item.validationAlert.hasAlert) || item.anomalyConfirmed"
+                                [class.border-slate-300]="!item.isRead"
+                                [class.dark:border-slate-700]="!item.isRead"
+                                [title]="item.validationAlert.hasAlert ? item.validationAlert.message : ''"
+                                placeholder="0">
+                            } @else {
+                              <span
+                                class="w-full text-right block font-mono font-black tabular-nums text-xs px-2 py-1 rounded-lg bg-slate-50/70 dark:bg-slate-800/40"
+                                [class.text-rose-600]="item.validationAlert.severity === 'critical' && !item.anomalyConfirmed"
+                                [class.text-amber-600]="item.validationAlert.severity === 'warning' && !item.anomalyConfirmed"
+                                [class.text-slate-800]="!item.validationAlert.hasAlert || item.anomalyConfirmed"
+                                [class.dark:text-slate-100]="!item.validationAlert.hasAlert || item.anomalyConfirmed"
+                                [title]="item.validationAlert.hasAlert ? item.validationAlert.message : ''">
+                                {{ item.isRead ? (item.currentReading | number:'1.0-4') : '—' }}
+                              </span>
+                            }
 
                             @if (canEdit) {
                               @if (item.decimalTypoSuggestion; as typo) {

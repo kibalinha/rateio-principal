@@ -354,7 +354,33 @@ import { UserRole, AppView, AppView as View } from './models';
           }
         </p>
       </div>
+      <div class="flex items-center gap-2 no-print">
+        @if (authService.isViewer()) {
+          <button type="button"
+            (click)="printView()"
+            class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+            title="Abrir versão limpa para impressão ou salvar em PDF">
+            <span>🖨️</span>
+            <span>Versão p/ Impressão</span>
+          </button>
+        }
+      </div>
     </header>
+
+    @if (authService.isViewer()) {
+      <div class="no-print mb-4 px-4 py-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs">
+        <div class="flex items-center gap-2">
+          <span class="text-sm shrink-0">👀</span>
+          <span>
+            <strong class="font-bold">Modo Visualizador (Somente Leitura)</strong>
+            <span class="hidden sm:inline text-blue-700 dark:text-blue-300"> — consulta executiva sem risco de alteração acidental de dados.</span>
+          </span>
+        </div>
+        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-700">
+          Somente Consulta
+        </span>
+      </div>
+    }
 
     @switch (currentView()) {
       @case ('dashboard') {
@@ -736,7 +762,15 @@ export class AppComponent {
       this.previousRole = role;
       if (role === 'TEC' && this.currentView() === 'stores') {
         this.setView('calculator');
+      } else if (role === 'VIS') {
+        this.setView('dashboard');
       }
+    }
+  }
+
+  printView() {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
     }
   }
 
