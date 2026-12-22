@@ -30,12 +30,28 @@ export class AuthService implements OnDestroy {
   readonly firebaseUser = computed(() => this.user());
   readonly isAuthLoading = signal<boolean>(false);
 
-  // O sistema sempre inicia no modo Técnico ('TEC') ao abrir/recarregar
-  private getInitialRole(): UserRole {
-    return 'TEC';
+  private isViewerLinkFromUrl(): boolean {
+    if (typeof window === 'undefined' || !window.location?.search) {
+      return false;
+    }
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const mode = (params.get('modo') || params.get('mode') || '').trim().toLowerCase();
+      return mode === 'visualizador' || mode === 'vis' || mode === 'viewer' || mode === 'readonly';
+    } catch {
+      return false;
+    }
   }
 
-  // Estado do papel atual (sempre inicia como 'TEC')
+  // Verdadeiro quando aberto via link dedicado (?modo=visualizador)
+  readonly isViewerLockedByLink = signal<boolean>(this.isViewerLinkFromUrl());
+
+  // Inicia como 'VIS' via link dedicado, ou 'TEC' por padrão
+  private getInitialRole(): UserRole {
+    return this.isViewerLockedByLink() ? 'VIS' : 'TEC';
+  }
+
+  // Estado do papel atual
   currentUserRole = signal<UserRole>(this.getInitialRole());
 
   // Computed helpers para usar nos templates
@@ -140,6 +156,10 @@ export class AuthService implements OnDestroy {
   }
 
   setRole(role: UserRole) {
+    if (this.isViewerLockedByLink() && role !== 'VIS') {
+      this.currentUserRole.set('VIS');
+      return;
+    }
     this.currentUserRole.set(role);
   }
 

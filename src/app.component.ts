@@ -119,19 +119,39 @@ import { UserRole, AppView, AppView as View } from './models';
       <p class="text-slate-400 text-xs mt-1">Gestão Inteligente de Custos</p>
     </div>
 
-    <!-- Role Switcher -->
-    <div class="px-4 py-3 bg-slate-800 border-b border-slate-700 mt-14 md:mt-0">
-      <label for="role-switcher-select" class="text-[10px] uppercase font-bold text-slate-500 mb-1 block">Modo de Acesso</label>
-      <select 
-        id="role-switcher-select"
-        [ngModel]="authService.currentUserRole()" 
-        (ngModelChange)="onRoleChange($event)"
-        class="w-full bg-slate-900 border border-slate-600 text-white text-xs rounded p-2 focus:ring-1 focus:ring-accent outline-none">
-        <option value="ADM">🛡️ Administrador</option>
-        <option value="TEC">👷 Técnico (Leituras)</option>
-        <option value="VIS">👀 Visualizador</option>
-      </select>
-    </div>
+    <!-- Role Switcher (oculto quando aberto via link ?modo=visualizador) -->
+    @if (!authService.isViewerLockedByLink()) {
+      <div class="px-4 py-3 bg-slate-800 border-b border-slate-700 mt-14 md:mt-0 space-y-2">
+        <div>
+          <label for="role-switcher-select" class="text-[10px] uppercase font-bold text-slate-500 mb-1 block">Modo de Acesso</label>
+          <select 
+            id="role-switcher-select"
+            [ngModel]="authService.currentUserRole()" 
+            (ngModelChange)="onRoleChange($event)"
+            class="w-full bg-slate-900 border border-slate-600 text-white text-xs rounded p-2 focus:ring-1 focus:ring-accent outline-none">
+            <option value="ADM">🛡️ Administrador</option>
+            <option value="TEC">👷 Técnico (Leituras)</option>
+            <option value="VIS">👀 Visualizador</option>
+          </select>
+        </div>
+        @if (authService.isAdmin()) {
+          <button type="button"
+            (click)="copyViewerLink()"
+            class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-950/70 hover:bg-blue-900/80 text-blue-200 border border-blue-800/70 text-[11px] font-bold transition-colors cursor-pointer"
+            title="Copiar link direto em modo Visualizador (oculta os outros modos)">
+            <span>{{ viewerLinkCopied() ? '✓' : '🔗' }}</span>
+            <span>{{ viewerLinkCopied() ? 'Link copiado!' : 'Copiar link Visualizador' }}</span>
+          </button>
+        }
+      </div>
+    } @else {
+      <div class="px-4 py-3 bg-blue-950/60 border-b border-blue-800/60 mt-14 md:mt-0">
+        <div class="text-[10px] uppercase font-bold text-blue-300 tracking-wider flex items-center gap-1.5">
+          <span>👀</span>
+          <span>Acesso Somente Leitura</span>
+        </div>
+      </div>
+    }
 
     <nav class="flex-1 p-4 space-y-2 overflow-y-auto">
       <button type="button" (click)="setView('dashboard')" 
@@ -709,9 +729,25 @@ export class AppComponent {
     }
   }
 
+  viewerLinkCopied = signal(false);
+
   constructor() {
     // Sync local tracker with initial state
     this.previousRole = this.authService.currentUserRole();
+
+    // Quando aberto via link ?modo=visualizador, direciona para a tela pedida (ou Dashboard)
+    if (this.authService.isViewerLockedByLink()) {
+      const tela = typeof window !== 'undefined' && window.location?.search
+        ? (new URLSearchParams(window.location.search).get('tela') || '').trim().toLowerCase()
+        : '';
+      if (tela === 'relatorio' || tela === 'report') {
+        this.setView('report');
+      } else if (tela === 'rateio' || tela === 'calculator' || tela === 'leituras') {
+        this.setView('calculator');
+      } else {
+        this.setView('dashboard');
+      }
+    }
 
     this.destroyRef.onDestroy(() => {
       if (this.syncResetTimer) {
@@ -723,6 +759,22 @@ export class AppComponent {
         this.roleRevertTimer = null;
       }
     });
+  }
+
+  async copyViewerLink() {
+    if (typeof window === 'undefined') return;
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const url = `${baseUrl}?modo=visualizador`;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      this.viewerLinkCopied.set(true);
+      this.indexedDb.showToast('🔗 Link do Modo Visualizador copiado!');
+      setTimeout(() => this.viewerLinkCopied.set(false), 2500);
+    } catch {
+      this.indexedDb.showToast(`🔗 Link Visualizador: ${url}`);
+    }
   }
 
   setView(view: View) {

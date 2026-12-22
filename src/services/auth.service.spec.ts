@@ -124,4 +124,21 @@ describe('AuthService - ADMIN_PASSWORD e Proteção Contra Força Bruta', () => 
     authSvc.ngOnDestroy();
     expect(unsubscribeMock).toHaveBeenCalledTimes(1);
   });
+
+  it('deve iniciar travado em VIS quando aberto via link ?modo=visualizador', () => {
+    (globalThis as any).window = {
+      location: { hostname: 'rateio.vercel.app', search: '?modo=visualizador' },
+      __env: {}
+    };
+
+    const viewerSvc = new AuthService();
+    expect(viewerSvc.isViewerLockedByLink()).toBe(true);
+    expect(viewerSvc.currentUserRole()).toBe('VIS');
+
+    viewerSvc.setRole('ADM');
+    expect(viewerSvc.currentUserRole()).toBe('VIS');
+
+    viewerSvc.setRole('TEC');
+    expect(viewerSvc.currentUserRole()).toBe('VIS');
+  });
 });
