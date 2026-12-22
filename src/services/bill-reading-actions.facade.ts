@@ -459,15 +459,18 @@ export class BillReadingActionsFacade {
       virtual: currentData.virtual ?? null
     };
 
-    map.set(event.storeId, {
+    const updatedReading: StoreReading = {
       ...currentData,
       virtual: event.totalConsumption,
       reading: event.newMeterCurrentReading,
       constant: event.newConstant,
       isRollover: event.newRollover,
       note: mergedNote,
-      anomalyConfirmed: true
-    });
+      anomalyConfirmed: true,
+      ...(event.adjustment !== undefined ? { adjustment: event.adjustment } : {}),
+      ...(event.fcm !== undefined ? { fcm: event.fcm } : {})
+    };
+    map.set(event.storeId, updatedReading);
     this.pendingReadingChanges.delete(`${type}:${month}:${event.storeId}`);
     this.ocrPhotoFacade.syncPhotoReadingValue(event.storeId, Number(event.newMeterCurrentReading) || 0);
     this.ctx.replaceReadingsForUtility(type, map);
@@ -486,7 +489,9 @@ export class BillReadingActionsFacade {
         constant: event.newConstant,
         virtual: event.totalConsumption,
         oldMeterFinalReading: event.oldMeterFinalReading,
-        newMeterInitialReading: event.newMeterInitialReading
+        newMeterInitialReading: event.newMeterInitialReading,
+        ...(event.adjustment !== undefined ? { adjustment: event.adjustment } : {}),
+        ...(event.fcm !== undefined ? { fcm: event.fcm } : {})
       },
       reason: mergedNote
     });

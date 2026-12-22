@@ -444,4 +444,21 @@ describe('BillOcrPhotoFacade', () => {
     expect(facade.isReadingOcr()).toBeNull();
     expect(facade.isCapturingPhoto()).toBeNull();
   });
+
+  it('segurança: saveAiKeysAndProceed e onAiKeysSaved NÃO chamam syncSystemAiKeys e exibem aviso local', () => {
+    facade.groqInputKey.set('gsk_local_only');
+    facade.geminiInputKey.set('AIza_local_only');
+    facade.saveAiKeysAndProceed();
+
+    expect(mockGemini.saveApiKeys).toHaveBeenCalledWith('gsk_local_only', 'AIza_local_only', '');
+    expect(mockSupabase.syncSystemAiKeys).not.toHaveBeenCalled();
+    expect(mockIndexedDb.showToast).toHaveBeenCalledWith(
+      '✓ Chaves de IA salvas com segurança localmente neste dispositivo!'
+    );
+
+    mockGemini.saveApiKeys.mockClear();
+    facade.onAiKeysSaved({ groqKey: 'gsk_other', geminiKey: 'AIza_other', openRouterKey: 'sk-or-test' });
+    expect(mockGemini.saveApiKeys).toHaveBeenCalledWith('gsk_other', 'AIza_other', 'sk-or-test');
+    expect(mockSupabase.syncSystemAiKeys).not.toHaveBeenCalled();
+  });
 });

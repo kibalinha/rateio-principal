@@ -202,6 +202,20 @@ describe('BillGovernanceFacade', () => {
       expect(entries[5]).toMatchObject({ storeId: 's-42', luc: 'L-042', reason: 'Troca de medidor no meio do mês' });
     });
 
+    it('records approval_reset (not unfreeze_month) when resetApproval runs with canConfigure = true', () => {
+      facade.markAnalystReviewed('luz', '2026-11', 'analista@shopping.com', true);
+      const reset = facade.resetApproval('luz', '2026-11', 'admin@shopping.com', true);
+
+      expect(reset?.stage).toBe('pending');
+      const entries = facade.auditEntriesForSelection('luz', '2026-11');
+      expect(entries.map(e => e.action)).toEqual(['analyst_review', 'approval_reset']);
+      expect(entries[1]).toMatchObject({
+        field: 'closingApproval.stage',
+        newValue: 'pending',
+        reason: 'Aprovação em 2 níveis reiniciada'
+      });
+    });
+
     it('isolates auditEntriesForSelection by utilityType and month', () => {
       facade.recordAuditEvent({
         actor: 'admin@shopping.com',
@@ -224,7 +238,7 @@ describe('BillGovernanceFacade', () => {
     });
   });
 
-  describe('cloud sync resilience & safe DI', () => {
+  describe('cloud sync resilience, realtime & safe DI', () => {
     it('calls all three governance services and resolves even if one rejects', async () => {
       const auditSpy = vi.spyOn(facade.auditLogService, 'syncFromCloud').mockRejectedValue(new Error('audit down'));
       const approvalSpy = vi.spyOn(facade.closingApprovalService, 'syncFromCloud').mockResolvedValue(true);
@@ -235,6 +249,37 @@ describe('BillGovernanceFacade', () => {
       expect(auditSpy).toHaveBeenCalledWith('luz', '2026-11');
       expect(approvalSpy).toHaveBeenCalledTimes(1);
       expect(configSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('manages startRealtimeSync and stopRealtimeSync cleanly without leaking subscriptions', () => {
+      let capturedCallback: ((table: string) => void) | null = null;
+      const unsub1 = vi.fn();
+      const unsub2 = vi.fn();
+      let callCount = 0;
+
+      const subscribeSpy = vi.fn((cb: (table: string) => void) => {
+        capturedCallback = cb;
+        callCount++;
+        return callCount === 1 ? unsub1 : unsub2;
+      });
+      (facade as any).supabaseService = { subscribeToGovernanceChanges: subscribeSpy };
+      const syncSpy = vi.spyOn(facade, 'syncFromCloud').mockResolvedValue(undefined);
+
+      facade.startRealtimeSync(() => ({ utilityType: 'agua', month: '2026-12' }));
+      expect(subscribeSpy).toHaveBeenCalledTimes(1);
+
+      // Simulate realtime push
+      capturedCallback?.('rateio_audit_logs');
+      expect(syncSpy).toHaveBeenCalledWith('agua', '2026-12');
+
+      // Re-subscribing cleans up previous subscription
+      facade.startRealtimeSync(() => ({ utilityType: 'gas', month: '2026-12' }));
+      expect(unsub1).toHaveBeenCalledTimes(1);
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+
+      // Stopping cleans up active subscription
+      facade.stopRealtimeSync();
+      expect(unsub2).toHaveBeenCalledTimes(1);
     });
 
     it('no-ops runAiPreAudit safely when aiPreAuditService is null outside Angular DI', async () => {
@@ -344,7 +389,7 @@ describe('BillReadingActionsFacade', () => {
     });
   });
 
-  it('applyMeterSwap concatenates existing note with pipe separator and logs meter_swap', () => {
+  it('applyMeterSwap concatenates existing note with pipe separator, persists adjustment/fcm, and logs meter_swap', () => {
     const swapRow = makeRow({ storeId: 'store-1', luc: 'L-101' });
     governanceFacade.openMeterSwapModal(swapRow);
 
@@ -357,6 +402,8 @@ describe('BillReadingActionsFacade', () => {
       newConstant: 2,
       oldRollover: false,
       newRollover: false,
+      adjustment: 1.347,
+      fcm: 1.0727,
       totalConsumption: 210,
       note: 'Troca de medidor: antigo 1000→1120 (x1) + novo 0→45 (x2) = 210.00 kWh'
     });
@@ -365,6 +412,8 @@ describe('BillReadingActionsFacade', () => {
     expect(updated?.virtual).toBe(210);
     expect(updated?.reading).toBe(45);
     expect(updated?.constant).toBe(2);
+    expect(updated?.adjustment).toBe(1.347);
+    expect(updated?.fcm).toBe(1.0727);
     expect(updated?.anomalyConfirmed).toBe(true);
     expect(updated?.note).toBe(
       'Medidor revisado | Troca de medidor: antigo 1000→1120 (x1) + novo 0→45 (x2) = 210.00 kWh'
@@ -379,6 +428,7 @@ describe('BillReadingActionsFacade', () => {
       storeId: 'store-1',
       reason: 'Medidor revisado | Troca de medidor: antigo 1000→1120 (x1) + novo 0→45 (x2) = 210.00 kWh'
     });
+    expect(entries[0].newValue).toMatchObject({ adjustment: 1.347, fcm: 1.0727 });
   });
 });
 

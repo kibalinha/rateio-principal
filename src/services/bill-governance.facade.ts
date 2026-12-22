@@ -6,6 +6,7 @@ import { AuditLogEntry, AuditLogService } from './audit-log.service';
 import { VariationConfigService } from './variation-config.service';
 import { ClosingApprovalRecord, ClosingApprovalService } from './closing-approval.service';
 import { buildExecutiveClosingSummary } from './closing-summary.helpers';
+import { SupabaseService } from './supabase.service';
 
 function safeInject<T>(token: new (...args: any[]) => T, fallback: () => T): T {
   try {
@@ -39,9 +40,18 @@ export class BillGovernanceFacade {
       return null;
     }
   })();
+  readonly supabaseService: SupabaseService | null = (() => {
+    try {
+      return inject(SupabaseService);
+    } catch {
+      return null;
+    }
+  })();
   readonly auditLogService = safeInject(AuditLogService, () => new AuditLogService());
   readonly variationConfigService = safeInject(VariationConfigService, () => new VariationConfigService());
   readonly closingApprovalService = safeInject(ClosingApprovalService, () => new ClosingApprovalService());
+
+  private unsubscribeRealtime: (() => void) | null = null;
 
   readonly highVariationMinCostImpact = signal<number>(0);
   readonly highVariationOnlyUnjustified = signal<boolean>(false);
@@ -76,6 +86,31 @@ export class BillGovernanceFacade {
       this.closingApprovalService.syncFromCloud(),
       this.variationConfigService.syncFromCloud()
     ]);
+  }
+
+  startRealtimeSync(getContext: () => { utilityType: UtilityType; month: string }): void {
+    this.stopRealtimeSync();
+    const sub = this.supabaseService?.subscribeToGovernanceChanges;
+    if (typeof sub !== 'function') return;
+    try {
+      this.unsubscribeRealtime = sub.call(this.supabaseService, () => {
+        const ctx = getContext();
+        void this.syncFromCloud(ctx.utilityType, ctx.month);
+      });
+    } catch {
+      this.unsubscribeRealtime = null;
+    }
+  }
+
+  stopRealtimeSync(): void {
+    if (this.unsubscribeRealtime) {
+      try {
+        this.unsubscribeRealtime();
+      } catch {
+        // Ignora erro de cleanup
+      }
+      this.unsubscribeRealtime = null;
+    }
   }
 
   openAuditLogModal(): void {
@@ -212,7 +247,7 @@ export class BillGovernanceFacade {
     const record = this.closingApprovalService.reset(utilityType, month);
     this.recordAuditEvent({
       actor: actor || 'operador',
-      action: 'unfreeze_month',
+      action: 'approval_reset',
       utilityType,
       month,
       field: 'closingApproval.stage',

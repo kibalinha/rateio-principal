@@ -7,20 +7,24 @@ import {
   GeminiGenerateContentSchema,
   GroqChatCompletionResponse,
   GroqChatCompletionSchema,
-  OcrRawResponse,
-  OcrRawResponseSchema,
-  SPREADSHEET_MAPPING_KEYS,
-  SpreadsheetMappingSchema,
 } from '../models/schemas/ai.schema';
-import { formatContextForPrompt } from './ocr-context';
+import {
+  OcrEngineProvider,
+  buildCompactOcrPrompt,
+  buildSpreadsheetMappingPrompt,
+  isOcrReadingSane,
+  parseOcrModelOutput,
+  parseOcrReadingNumber,
+  parseSpreadsheetMappingJson,
+  reconcileExtraRedDigits,
+} from './gemini-ocr.helpers';
 import { prepareOcrPayloadImage } from './ocr-image-processor';
 
-export type { MeterOcrResult };
-export type OcrEngineProvider = 'qwen' | 'gemini' | 'openrouter';
+export type { MeterOcrResult, OcrEngineProvider };
+export { parseOcrReadingNumber, reconcileExtraRedDigits };
 
 const AI_PROXY_URL = '/api/ai';
 const GEMINI_OCR_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_MAPPING_MODEL = 'gemini-3.5-flash-lite';
 const OPENROUTER_OCR_MODEL = 'openrouter/free';
 const OPENROUTER_VISION_FALLBACK_MODEL = 'google/gemma-3-27b-it:free';
 const GROQ_OCR_MODEL = 'qwen/qwen3.8-27b';
@@ -156,7 +160,7 @@ export class GeminiService {
       if (!valid.valid) throw new Error(valid.error || `Chave ${provider} inválida`);
       try {
         localStorage.setItem(storageKey, valid.sanitizedKey);
-      } catch (e) {
+      } catch {
         throw new Error('Armazenamento local cheio (QuotaExceededError) ao salvar chave de IA.');
       }
     };
@@ -274,158 +278,6 @@ export class GeminiService {
       .join('');
   }
 
-  /**
-   * Prompt compacto de OCR especializado por utilidade (gás, água ou luz).
-   * Separa explicitamente blackDigits e redDigits antes de reading para nunca concatenar decimais vermelhos.
-   */
-  private buildCompactOcrPrompt(utilityType: string, context?: OcrReadingContext | null): string {
-    const ctxBlock = formatContextForPrompt(context, utilityType);
-
-    if (utilityType === 'gas') {
-      return `OCR industrial de precisão para medidor de gás canalizado (m³) — modelos diafragma BK-G4, BK-G6, BK-G10, BK-G16, BK-G25, Elster, Kromschröder, GMT, Itron, Lao.
-${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS DE ZONA PRETA vs ZONA VERMELHA E VÍRGULA (CRÍTICO):
-1. O visor do medidor de gás é dividido em DUAS ZONAS (geralmente separadas por uma VÍRGULA "," branca/vermelha e por uma ÁREA/MOLDURA VERMELHA à direita):
-   - "blackDigits": APENAS os dígitos à ESQUERDA da vírgula (,) que ficam dentro da ZONA/MOLDURA PRETA = metros cúbicos inteiros (m³).
-   - "redDigits": TODOS os 2 ou 3 dígitos à DIREITA da vírgula (,) ou dentro da ÁREA/FUNDO/MOLDURA VERMELHA (ATENÇÃO: nos medidores BK-G4/G6/G10/Elster, os roletes dentro da área vermelha têm fundo de rolete preto com número branco, MAS estão cercados pelo bloco/moldura VERMELHA e ficam APÓS a vírgula "," — TODOS eles são "redDigits" e DEVEM ser descartados!).
-2. "reading" DEVE conter SOMENTE o número inteiro de "blackDigits" (antes da vírgula / fora da área vermelha). NUNCA inclua nenhum dígito que esteja após a vírgula ou dentro da moldura vermelha!
-   - Ex 1 (BK-G10): zona preta "1 3 5 4 6 4" + vírgula "," + zona vermelha "4 8" => blackDigits:"135464", redDigits:"48", reading:135464 (NUNCA 1354644 nem 13546448).
-   - Ex 2: zona preta "0 0 4 5 2" + vírgula "," + zona vermelha "7 8 9" => blackDigits:"00452", redDigits:"789", reading:452.
-3. IGNORE número de série grande no topo (ex: 3979500), Qmax/Qmin, ano, código de barras e etiquetas. Rolete preto entre dois números => dígito menor já completado.
-4. Responda APENAS JSON válido (sem markdown):
-{"blackDigits":"135464","redDigits":"48","reading":135464,"detectedDigits":"135464","meterType":"analogico_rolete"|"digital"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"6 dígitos na zona preta (135464); zona vermelha após vírgula descartada"}
-Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
-    }
-
-    if (utilityType === 'agua') {
-      return `OCR industrial de precisão para medidor de água/hidrômetro (m³).
-${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS DE COR (CRÍTICO):
-1. Observe a COR da tinta e do fundo de CADA rolete do mostrador principal (da esquerda para a direita):
-   - "blackDigits": APENAS os dígitos impressos em TINTA PRETA (ou brancos em fundo preto) = metros cúbicos inteiros (m³).
-   - "redDigits": os últimos 1, 2 ou 3 dígitos à direita impressos em TINTA VERMELHA (mesmo sobre fundo branco, como em hidrômetros Actaris, Itron, Elster, Saga) ou com fundo/moldura vermelha = frações decimais (litros).
-2. "reading" DEVE conter SOMENTE o número inteiro de "blackDigits" (SEM zeros à esquerda e NUNCA incluindo "redDigits").
-   - Ex 1: mostrador "1 8 5 8" (pretos) + "2 2" (vermelhos) => blackDigits:"1858", redDigits:"22", reading:1858.
-   - Ex 2: mostrador "0 1 4 2" (pretos) + "8" (vermelho) => blackDigits:"0142", redDigits:"8", reading:142.
-   - Ex 3: mostrador "0 0 1 8 6" (pretos) + "3 4 5" (vermelhos) => blackDigits:"00186", redDigits:"345", reading:186.
-3. IGNORE ponteiros pequenos abaixo do visor, número de série, Qn, ano e modelo. Rolete preto entre dois números => dígito menor já completado.
-4. Responda APENAS JSON válido (sem markdown):
-{"blackDigits":"1858","redDigits":"22","reading":1858,"detectedDigits":"1858","meterType":"analogico_rolete"|"digital"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"4 pretos (1858); 2 vermelhos (22) descartados"}
-Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
-    }
-
-    return `OCR industrial de precisão para medidor de energia elétrica (kWh). Extraia a leitura acumulada (kWh) do mostrador principal.
-${ctxBlock ? ctxBlock + '\n' : ''}REGRAS OBRIGATÓRIAS:
-1. DÍGITOS VERMELHOS (se houver): em medidor mecânico com rolete vermelho (tinta vermelha ou fundo vermelho), coloque os pretos em "blackDigits", os vermelhos em "redDigits" e NUNCA inclua os vermelhos em "reading".
-2. PONTO (.) OU VÍRGULA (,) NO DISPLAY (NÃO VERMELHOS): em medidor de energia digital LCD/LED, NUNCA descarte dígitos após "." ou "," — una todos os dígitos em um único inteiro (ex: "456.567" ou "456,567" => 456567; "1.510" => 1510).
-3. IGNORE série, ano, modelo, tensão (220V/380V), amperagem e código de barras. Rolete preto entre dois números => dígito menor já completado.
-4. Responda APENAS JSON válido (sem markdown):
-{"blackDigits":"12345","redDigits":"","reading":12345,"detectedDigits":"12345","meterType":"digital"|"analogico_rolete"|"analogico_ponteiro"|"indeterminado","confidence":"high"|"medium"|"low","explanation":"curta (máx 12 palavras)"}
-Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"detectedDigits":null,"meterType":"indeterminado","confidence":"low","explanation":"Visor ilegível"}`;
-  }
-
-  /**
-   * Valida se a leitura extraída é coerente com o contexto histórico para evitar chamadas duplas desnecessárias.
-   */
-  private isReadingSane(reading: number | null, context?: OcrReadingContext | null): boolean {
-    if (reading === null || !Number.isFinite(reading) || reading < 0) return false;
-    if (!context) return true;
-
-    if (typeof context.expectedIntDigits === 'number' && context.expectedIntDigits >= 2) {
-      const digits = Math.floor(Math.abs(reading)).toString().length;
-      if (Math.abs(digits - context.expectedIntDigits) > 1) return false;
-    }
-
-    if (typeof context.previousReading === 'number' && context.previousReading > 0) {
-      // Leitura menor que a anterior (sem virada óbvia) merece dupla checagem
-      if (reading < context.previousReading) return false;
-    }
-
-    return true;
-  }
-
-  private parseOcrModelOutput(
-    rawText: string,
-    provider: OcrEngineProvider,
-    modelName: string,
-    fallbackUsed: boolean
-  ): MeterOcrResult {
-    const cleanJson = rawText.replace(/```json/gi, '').replace(/```/gi, '').trim();
-    try {
-      const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
-      const rawParsed: unknown = JSON.parse(jsonMatch ? jsonMatch[0] : cleanJson);
-      const validated = OcrRawResponseSchema.safeParse(rawParsed);
-      if (validated.success) {
-        const parsed = validated.data;
-        const blackStr = parsed.blackDigits != null ? String(parsed.blackDigits).replace(/[^\d]/g, '') : '';
-        const redStr = parsed.redDigits != null ? String(parsed.redDigits).replace(/[^\d]/g, '') : '';
-
-        let num: number | null;
-        if (blackStr) {
-          // Quando o modelo separou explicitamente blackDigits e redDigits, usa blackDigits como fonte de verdade
-          num = parseInt(blackStr, 10);
-          if (isNaN(num)) num = null;
-        } else {
-          num = this.parseOcrNumber(parsed.reading, parsed.detectedDigits);
-          // Salvaguarda: se redDigits veio preenchido e reading ainda terminou com redDigits concatenado, remove o sufixo vermelho
-          if (num !== null && redStr) {
-            const numStr = String(num);
-            if (numStr.length > redStr.length && numStr.endsWith(redStr)) {
-              const stripped = parseInt(numStr.slice(0, -redStr.length), 10);
-              if (!isNaN(stripped)) num = stripped;
-            }
-          }
-        }
-
-        const detectedDigits = blackStr
-          ? blackStr
-          : (parsed.detectedDigits != null ? String(parsed.detectedDigits) : (num !== null ? String(num) : null));
-
-        return {
-          success: num !== null,
-          reading: num,
-          detectedDigits,
-          blackDigitsCount: blackStr ? blackStr.length : (num !== null ? String(Math.floor(Math.abs(num))).length : null),
-          redDigitsCount: redStr ? redStr.length : null,
-          meterType: parsed.meterType || 'indeterminado',
-          confidence: parsed.confidence || (num !== null ? 'medium' : 'low'),
-          explanation: parsed.explanation || (num !== null ? `Leitura ${num} extraída (${modelName}).` : 'Leitura não identificada.'),
-          provider,
-          modelName,
-          fallbackUsed
-        };
-      }
-    } catch {
-      // Cai para extração por regex abaixo
-    }
-
-    const numMatch = rawText.match(/(\d{2,8}(?:[.,]\d{1,3})?)/);
-    if (numMatch) {
-      const val = this.parseOcrNumber(numMatch[1]);
-      if (val !== null) {
-        return {
-          success: true,
-          reading: val,
-          detectedDigits: numMatch[1],
-          meterType: 'indeterminado',
-          confidence: 'medium',
-          explanation: `Leitura aproximada detectada (${modelName}): ${val}`,
-          provider,
-          modelName,
-          fallbackUsed
-        };
-      }
-    }
-
-    return {
-      success: false,
-      reading: null,
-      confidence: 'low',
-      error: `Não foi possível interpretar a resposta de ${modelName}.`,
-      provider,
-      modelName,
-      fallbackUsed
-    };
-  }
-
   private async runProviderOcr(
     provider: OcrEngineProvider,
     cleanBase64: string,
@@ -446,7 +298,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   /**
    * Extrai a leitura numérica de consumo de um medidor.
    * ESTRATÉGIA MULTI-PROVEDOR:
-   * 1º Gemini 2.5 Flash-Lite (melhor custo-benefício/velocidade)
+   * 1º Gemini 3.5 Flash-Lite
    * 2º OpenRouter (openrouter/free)
    * 3º Qwen 3.8 27B (Groq)
    * Respeita cooldown automático em erros 429/403 para não desperdiçar tempo/requisições.
@@ -573,7 +425,6 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   /**
    * Executa dupla checagem (Consenso) somente quando necessário:
    * - Pula a 2ª chamada se confidence === 'high', OU se confidence === 'medium' e a leitura passa na validação de sanidade.
-   * - Reduz drasticamente o consumo de tokens em lotes e capturas normais.
    */
   async extractWithDualCheck(
     imageBase64: string,
@@ -585,12 +436,11 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
       return primary;
     }
 
-    const sane = this.isReadingSane(primary.reading, context);
+    const sane = isOcrReadingSane(primary.reading, context);
     if (primary.confidence === 'high' || (primary.confidence === 'medium' && sane)) {
       return primary;
     }
 
-    // Identifica o segundo motor saudável para cross-validation
     const order: OcrEngineProvider[] = ['gemini', 'openrouter', 'qwen'];
     const secondaryProvider = order.find(p => p !== primary.provider && !this.isProviderInCooldown(p));
     if (!secondaryProvider) {
@@ -639,7 +489,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   ): Promise<MeterOcrResult> {
     const isFallback = typeof isFallbackOrContext === 'boolean' ? isFallbackOrContext : false;
     const context = typeof isFallbackOrContext === 'boolean' ? maybeContext : isFallbackOrContext;
-    const prompt = this.buildCompactOcrPrompt(utilityType, context);
+    const prompt = buildCompactOcrPrompt(utilityType, context);
     const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
     const modelLabel = isFallback ? 'Qwen 3.8 27B (Groq Fallback)' : 'Qwen 3.8 27B (Groq)';
 
@@ -663,7 +513,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
       }, controller.signal);
 
       const content = data.choices?.[0]?.message?.content || '{}';
-      return this.parseOcrModelOutput(content, 'qwen', modelLabel, isFallback);
+      return parseOcrModelOutput(content, 'qwen', modelLabel, isFallback);
     } catch (error: unknown) {
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('warn', 'OCR Groq', 'Falha na chamada ao Qwen 3.8 27B:', sanitizedErr);
@@ -691,7 +541,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
     isFallback: boolean = false,
     context?: OcrReadingContext | null
   ): Promise<MeterOcrResult> {
-    const prompt = this.buildCompactOcrPrompt(utilityType, context);
+    const prompt = buildCompactOcrPrompt(utilityType, context);
     const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
     const modelLabel = isFallback ? 'OpenRouter Free (Fallback)' : 'OpenRouter Free';
     const modelsToTry = [OPENROUTER_OCR_MODEL, OPENROUTER_VISION_FALLBACK_MODEL];
@@ -718,7 +568,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
 
         const content = data.choices?.[0]?.message?.content || '{}';
         const label = m === 0 ? modelLabel : `OpenRouter Vision (${targetModel.split('/')[1]})`;
-        const parsed = this.parseOcrModelOutput(content, 'openrouter', label, isFallback || m > 0);
+        const parsed = parseOcrModelOutput(content, 'openrouter', label, isFallback || m > 0);
         if (parsed.success && parsed.reading !== null) {
           return parsed;
         }
@@ -728,7 +578,6 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
         const sanitizedErr = this.sanitizer.sanitizeError(error);
         this.sanitizer.safeLog('warn', 'OCR OpenRouter', `Falha na chamada ao ${targetModel}:`, sanitizedErr);
         lastError = sanitizedErr || lastError;
-        // Se foi erro de autenticação/rate-limit global (401/402/403/429), não insiste no 2º modelo OpenRouter
         if (/\b(401|402|403|429)\b/.test(sanitizedErr)) {
           break;
         }
@@ -749,7 +598,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   }
 
   /**
-   * Extração de medidor com Google Gemini 3.5 Flash-Lite (custo-benefício máximo e baixa latência)
+   * Extração de medidor com Google Gemini 3.5 Flash-Lite
    */
   async extractWithGemini(
     cleanBase64: string,
@@ -760,7 +609,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   ): Promise<MeterOcrResult> {
     const modelLabel = isFallback ? 'Gemini 3.5 Flash-Lite (Fallback)' : 'Gemini 3.5 Flash-Lite';
     try {
-      const prompt = this.buildCompactOcrPrompt(utilityType, context);
+      const prompt = buildCompactOcrPrompt(utilityType, context);
       const imagePart = {
         inlineData: {
           mimeType,
@@ -787,7 +636,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
         clearTimeout(timeout);
       }
 
-      return this.parseOcrModelOutput(rawText, 'gemini', modelLabel, isFallback);
+      return parseOcrModelOutput(rawText, 'gemini', modelLabel, isFallback);
     } catch (error: unknown) {
       const sanitizedErr = this.sanitizer.sanitizeError(error);
       this.sanitizer.safeLog('error', 'OCR Gemini', 'Erro na extração de leitura com Gemini:', sanitizedErr);
@@ -805,11 +654,6 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
 
   /**
    * Sanitiza e normaliza números extraídos por OCR.
-   * - Números com ponto (.) ou vírgula (,) no mostrador (ex: "456.567" ou "456,567" ou "1.510")
-   *   são interpretados como valor inteiro contínuo (ex: 456567).
-   * - Descarte de decimais aplica-se estritamente a dígitos com cor vermelha
-   *   identificados pelo modelo no prompt. Dígitos com ponto ou vírgula são
-   *   preservados integralmente como número inteiro.
    */
   public parseOcrNumber(rawVal: unknown, detectedDigits?: unknown): number | null {
     return parseOcrReadingNumber(rawVal, detectedDigits);
@@ -836,9 +680,7 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   }
 
   /**
-   * Usa IA (Gemini ou Groq) como assistente opcional para mapear colunas de planilhas
-   * muito desorganizadas ou com nomes fora do padrão.
-   * Envia apenas os nomes das colunas e até 6 linhas de amostra.
+   * Usa IA (Gemini ou Groq) como assistente opcional para mapear colunas de planilhas.
    */
   async suggestSpreadsheetMapping(
     headers: string[],
@@ -847,49 +689,11 @@ Se ilegível/sem medidor: {"blackDigits":null,"redDigits":null,"reading":null,"d
   ): Promise<Record<string, string> | null> {
     if (!headers || headers.length === 0) return null;
     const validHeaders = new Set(headers);
-    const trimmedSample = (sampleRows || []).slice(0, 6).map(row => {
-      const compact: Record<string, string> = {};
-      for (const h of headers) {
-        compact[h] = String(row?.[h] ?? '').slice(0, 40);
-      }
-      return compact;
-    });
-
-    const prompt = `Você é um assistente especialista em planilhas de rateio de shopping center (${utilityType.toUpperCase()}).
-Receba os cabeçalhos exatos e uma amostra de até 6 linhas e retorne APENAS um objeto JSON válido (sem markdown) mapeando cada campo para o NOME EXATO de um cabeçalho da lista (ou "" se não existir):
-Campos permitidos:
-- "luc": código da loja/espaço (ex: LUC, SUC, Unidade, 1001/1002)
-- "contrato": número de contrato (ex: 20000610)
-- "storeName": nome fantasia / lojista
-- "meterNumber": número do medidor / hidrômetro
-- "prevReading": leitura anterior do medidor
-- "reading": leitura ATUAL do medidor (ponteiro atual, NÃO o consumo nem leitura anterior)
-- "constant": constante / fator TC do medidor (ex: 1, 40, 50, 1000)
-- "virtual": consumo virtual / estimado
-- "adjustment": fator de ajuste multiplicativo
-- "fluxoCost": recuperação de fluxo (R$)
-- "note": observação / anotação de campo
-
-Cabeçalhos disponíveis: ${JSON.stringify(headers)}
-Amostra: ${JSON.stringify(trimmedSample)}`;
-
-    const parseSafeJson = (rawText: string): Record<string, string> | null => {
-      const match = rawText.match(/\{[\s\S]*\}/);
-      if (!match) return null;
-      const rawParsed: unknown = JSON.parse(match[0]);
-      const validated = SpreadsheetMappingSchema.safeParse(rawParsed);
-      if (!validated.success) return null;
-      const clean: Record<string, string> = {};
-      for (const key of SPREADSHEET_MAPPING_KEYS) {
-        const val = validated.data[key];
-        clean[key] = validHeaders.has(val) ? val : '';
-      }
-      return clean;
-    };
+    const prompt = buildSpreadsheetMappingPrompt(headers, sampleRows, utilityType);
 
     try {
       const text = await this.callGemini('gemini-2.5-flash', [{ text: prompt }]);
-      const mapped = parseSafeJson(text);
+      const mapped = parseSpreadsheetMappingJson(text, validHeaders);
       if (mapped) return mapped;
     } catch (err) {
       console.warn('Gemini mapping fallback falhou, tentando Groq:', err);
@@ -901,7 +705,7 @@ Amostra: ${JSON.stringify(trimmedSample)}`;
         messages: [{ role: 'user', content: prompt }]
       });
       const content = payload?.choices?.[0]?.message?.content || '';
-      const mapped = parseSafeJson(content);
+      const mapped = parseSpreadsheetMappingJson(content, validHeaders);
       if (mapped) return mapped;
     } catch (err) {
       console.warn('Groq mapping falhou:', err);
@@ -909,97 +713,4 @@ Amostra: ${JSON.stringify(trimmedSample)}`;
 
     return null;
   }
-}
-
-/**
- * Sanitiza e normaliza números extraídos por OCR.
- * - Números com ponto (.) ou vírgula (,) no mostrador (ex: "456.567" ou "456,567" ou "1.510")
- *   são interpretados como valor inteiro contínuo unificado (ex: 456567).
- * - Descarte de frações aplica-se estritamente a dígitos com cor vermelha
- *   filtrados no prompt da IA.
- */
-export function parseOcrReadingNumber(rawVal: unknown, detectedDigits?: unknown): number | null {
-  // 1. Se detectedDigits tem separador de ponto ou vírgula (ex: "456.567" ou "456,567")
-  if (detectedDigits !== undefined && detectedDigits !== null) {
-    const digitsStr = String(detectedDigits).trim();
-    if (/[\d]+[.,][\d]+/.test(digitsStr)) {
-      const cleaned = digitsStr.replace(/[^\d]/g, '');
-      if (cleaned) {
-        const parsed = parseInt(cleaned, 10);
-        if (!isNaN(parsed)) return parsed;
-      }
-    }
-  }
-
-  // 2. Se rawVal for float (ex: 456.567 gerado pelo parser JSON)
-  if (typeof rawVal === 'number') {
-    if (!Number.isFinite(rawVal) || rawVal < 0) {
-      return null;
-    }
-    if (!Number.isInteger(rawVal)) {
-      const floatStr = String(rawVal).replace(/[^\d]/g, '');
-      const parsed = parseInt(floatStr, 10);
-      if (!isNaN(parsed)) return parsed;
-    }
-    return rawVal;
-  }
-
-  // 3. String de rawVal ou fallback para detectedDigits
-  const str = String(rawVal ?? detectedDigits ?? '').trim();
-  if (!str) return null;
-
-  // Se a string contiver ponto ou vírgula entre números (ex: "456.567" ou "456,567" ou "1.510")
-  if (/[\d]+[.,][\d]+/.test(str)) {
-    const cleaned = str.replace(/[^\d]/g, '');
-    if (cleaned) {
-      const parsed = parseInt(cleaned, 10);
-      if (!isNaN(parsed)) return parsed;
-    }
-  }
-
-  // Extração padrão de números contínuos
-  const match = str.match(/\d+/);
-  if (match) {
-    const parsed = parseInt(match[0], 10);
-    return isNaN(parsed) ? null : parsed;
-  }
-
-  return null;
-}
-
-/**
- * Pós-validação determinística para água e gás:
- * Se o OCR acidentalmente concatenou 1, 2 ou 3 dígitos vermelhos decimais à direita
- * (ex: leu 1354644 quando o mês anterior era 135400, ou 185822 quando era 1850),
- * trunca os dígitos decimais extras quando o valor ajustado fica exatamente na faixa esperada.
- */
-export function reconcileExtraRedDigits(
-  reading: number,
-  utilityType: string,
-  context?: OcrReadingContext | null
-): { reading: number; adjusted: boolean; note?: string } {
-  if (utilityType !== 'agua' && utilityType !== 'gas') {
-    return { reading, adjusted: false };
-  }
-  const prev = context?.previousReading;
-  if (typeof prev !== 'number' || !Number.isFinite(prev) || prev < 10) {
-    return { reading, adjusted: false };
-  }
-  if (!Number.isFinite(reading) || reading <= prev * 5) {
-    return { reading, adjusted: false };
-  }
-
-  const maxExpected = Math.max(prev * 2.5, prev + 500);
-  for (const [digits, divisor] of [[1, 10], [2, 100], [3, 1000]] as const) {
-    const candidate = Math.floor(reading / divisor);
-    if (candidate >= prev && candidate <= maxExpected) {
-      return {
-        reading: candidate,
-        adjusted: true,
-        note: `Ajuste automático: ${digits} dígito(s) decimal(is) vermelho(s) removido(s) (${reading} → ${candidate}, anterior: ${prev}).`
-      };
-    }
-  }
-
-  return { reading, adjusted: false };
 }

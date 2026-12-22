@@ -2,16 +2,22 @@ import { Component, DestroyRef, ElementRef, ViewChild, afterNextRender, inject, 
 import { CommonModule, CurrencyPipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import * as d3 from 'd3';
-import { StoreService, normalizeLuc, normalizeContract, normalizeStoreName } from '../services/store.service';
+import { StoreService } from '../services/store.service';
 import { HistoryService } from '../services/history.service';
-import {
-  calculateAirConditioningCost,
-  calculateCommonArea,
-  calculateUnitPrice,
-  parsePtBrNumber,
-  roundCurrency
-} from '../services/apportionment-engine.service';
 import { ThemeService } from '../services/theme.service';
+import {
+  DASHBOARD_MONTHS,
+  buildAnnualDashboardData,
+  computeAnnualDashboardMetrics,
+  computeAnnualTopStores,
+  computeMonthlyDashboardMetrics,
+  computeMonthlyTopStores,
+  detectAvailableYears,
+  filterStoresByUtility,
+  formatCompactBarValue,
+  formatCompactBrlTick,
+  formatPieCenterTotal
+} from '../services/dashboard-metrics.helpers';
 
 import { UtilityType } from '../models';
 
@@ -318,412 +324,73 @@ export class DashboardComponent {
   selectedYear = signal<number>(this.currentYear);
   selectedMonthIndex = signal<number>(new Date().getMonth()); // 0-11
 
-  monthsList = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  monthsList = DASHBOARD_MONTHS;
 
-  // --- 1. Available Years Detection ---
-  availableYears = computed(() => {
-    const allData = this.historyService.getAllData();
-    const years = new Set<number>();
-    
-    // Default current year
-    years.add(this.currentYear);
+  availableYears = computed(() =>
+    detectAvailableYears(this.historyService.getAllData(), this.currentYear)
+  );
 
-    // Scan all keys (e.g., "luz_2026-02")
-    Object.keys(allData).forEach(key => {
-       const parts = key.split('_'); // ['luz', '2026-02']
-       if (parts.length === 2) {
-          const datePart = parts[1]; // '2026-02'
-          const year = parseInt(datePart.split('-')[0]);
-          if (!isNaN(year)) {
-             years.add(year);
-          }
-       }
-    });
+  annualData = computed(() =>
+    buildAnnualDashboardData(
+      this.selectedYear(),
+      this.selectedUtility(),
+      this.historyService.getAllData(),
+      this.storeService.monthlyStoreLists(),
+      this.monthsList
+    )
+  );
 
-    return Array.from(years).sort((a, b) => b - a); // Descending
-  });
+  annualMetrics = computed(() => computeAnnualDashboardMetrics(this.annualData()));
 
-  // --- 2. Data Processing ---
-
-  private isMonthRegisteredForUtility(type: UtilityType, monthKey: string, monthlyLists: Record<string, string[]>): boolean {
-    const prefix = `${type}_`;
-    const hasAnyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(prefix));
-    const listKey = `${type}_${monthKey}`;
-    if (listKey in monthlyLists) {
-      return Array.isArray(monthlyLists[listKey]) && monthlyLists[listKey].length > 0;
-    }
-    return !hasAnyListsForType;
-  }
-
-  // Raw Annual Data (for charts)
-  annualData = computed(() => {
-    const year = this.selectedYear();
-    const type = this.selectedUtility();
-    const allData = this.historyService.getAllData();
-    const monthlyLists = this.storeService.monthlyStoreLists();
-    
-    return Array.from({ length: 12 }, (_, i) => {
-      const monthStr = (i + 1).toString().padStart(2, '0');
-      const monthKey = `${year}-${monthStr}`;
-      const key = `${type}_${monthKey}`;
-      const bill = allData[key];
-
-      if (!bill || !this.isMonthRegisteredForUtility(type, monthKey, monthlyLists)) {
-        return { monthIndex: i, label: this.monthsList[i], cost: 0, consumption: 0, hasData: false };
-      }
-
-      // Re-calculate Total Bill from Cost Items
-      const totalCost = (bill.costItems || []).reduce((acc: number, item: any) => acc + parsePtBrNumber(item?.value), 0);
-      
-      let consumption = 0;
-      if (type === 'luz') {
-         const c = bill.consumptionInput || {};
-         consumption = parsePtBrNumber(c.bss1) + parsePtBrNumber(c.bss2) + parsePtBrNumber(c.bss3) + parsePtBrNumber(c.bss4);
-      } else {
-         consumption = parsePtBrNumber(bill.consumptionInput);
-      }
-
-      return { 
-        monthIndex: i, 
-        label: this.monthsList[i], 
-        cost: totalCost, 
-        consumption: consumption,
-        hasData: totalCost > 0 || consumption > 0
-      };
-    });
-  });
-
-  annualMetrics = computed(() => {
-    const data = this.annualData();
-    const totalCost = data.reduce((acc, m) => acc + m.cost, 0);
-    const totalConsumption = data.reduce((acc, m) => acc + m.consumption, 0);
-    const monthsWithData = data.filter(m => m.hasData).length || 1;
-    
-    const peak = data.reduce((prev, current) => (prev.cost > current.cost) ? prev : current, { label: '-', cost: 0 });
-
-    return {
-      totalCost,
-      totalConsumption,
-      avgCost: totalCost / monthsWithData,
-      avgConsumption: totalConsumption / monthsWithData,
-      peakMonth: peak.label,
-      peakCost: peak.cost
-    };
-  });
-
-  // Detailed Metrics for the Selected Month (Pie Chart & Table)
   monthlyMetrics = computed(() => {
-    const year = this.selectedYear();
-    const month = this.selectedMonthIndex() + 1;
-    const monthStr = month.toString().padStart(2, '0');
-    const monthKey = `${year}-${monthStr}`;
+    const monthKey = `${this.selectedYear()}-${(this.selectedMonthIndex() + 1).toString().padStart(2, '0')}`;
     const type = this.selectedUtility();
-    const monthlyLists = this.storeService.monthlyStoreLists();
-    const bill = this.historyService.getBill(type, monthKey);
-    
-    if (!bill || !this.isMonthRegisteredForUtility(type, monthKey, monthlyLists)) {
-       return {
-         totalBill: 0,
-         totalConsumption: 0,
-         unitPrice: 0,
-         tenantsCost: 0,
-         commonAreaCost: 0,
-         commonAreaPct: 0,
-         acCost: 0,
-         isOverMetered: false,
-         overMeteringConsumption: 0,
-         overMeteringCost: 0,
-         excludedSapCount: 0,
-         excludedSapCost: 0
-       };
-    }
-
-    // 1. Total Bill
-    const totalBill = roundCurrency(
-      (bill.costItems || []).reduce((acc: number, item: any) => acc + parsePtBrNumber(item?.value), 0)
-    );
-    
-    // 2. Total Input Consumption
-    let totalConsumption = 0;
-    if (type === 'luz') {
-       const c = bill.consumptionInput || {};
-       totalConsumption = parsePtBrNumber(c.bss1) + parsePtBrNumber(c.bss2) + parsePtBrNumber(c.bss3) + parsePtBrNumber(c.bss4);
-    } else {
-       totalConsumption = parsePtBrNumber(bill.consumptionInput);
-    }
-
-    // 3. Unit Price (usa ApportionmentEngineService)
-    const unitPrice = calculateUnitPrice(totalBill, totalConsumption);
-
-    // 4. AC Consumption & Cost (Gás não possui AC)
-    const acConsumption = type === 'gas' ? 0 : parsePtBrNumber(bill.acInput);
-    const acCost = roundCurrency(calculateAirConditioningCost(acConsumption, unitPrice));
-
-    // 5. Tenants Consumption and Cost (restrito às lojas cadastradas no mês quando houver lista mensal, evitando somar UUIDs órfãos)
-    let tenantsConsumption = 0;
-    let tenantsCost = 0;
-    let excludedSapCount = 0;
-    let excludedSapCost = 0;
-
-    if (bill.readings) {
-       const hasAnyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(`${type}_`));
-       const allowedIds = hasAnyListsForType ? new Set(monthlyLists[`${type}_${monthKey}`] || []) : null;
-
-       Object.entries(bill.readings).forEach(([storeId, r]: [string, any]) => {
-           if (allowedIds !== null && !allowedIds.has(storeId)) return;
-
-           let cons = 0;
-           if (typeof r === 'number') {
-             cons = Number(r) || 0;
-           } else if (r && typeof r === 'object') {
-             if (r.calculatedConsumption !== undefined) {
-               cons = Number(r.calculatedConsumption) || 0;
-             } else if (r.consumption !== undefined) {
-               cons = Number(r.consumption) || 0;
-             }
-           }
-
-           const extraGas = type === 'gas' && r && typeof r === 'object'
-             ? (Number(r.fluxoCost) || 0) + (Number(r.adjustmentAdd) || 0)
-             : 0;
-
-           // Lojas fora do SAP têm seu valor e consumo transferidos para a Área Comum
-           if (r && typeof r === 'object' && r.excludedFromBill) {
-             excludedSapCount += 1;
-             const rawOrig = r.originalCost !== undefined && r.originalCost !== null && !isNaN(Number(r.originalCost))
-               ? Number(r.originalCost)
-               : (cons * unitPrice) + extraGas;
-             excludedSapCost += rawOrig;
-             return;
-           }
-
-           tenantsConsumption += cons;
-           if (r && typeof r === 'object' && r.cost !== undefined && r.cost !== null && !isNaN(Number(r.cost))) {
-             tenantsCost += Number(r.cost);
-           } else {
-             tenantsCost += (cons * unitPrice) + extraGas;
-           }
-       });
-    }
-
-    tenantsCost = roundCurrency(tenantsCost);
-    excludedSapCost = roundCurrency(excludedSapCost);
-
-    // 6. Common Area & Over-metering via ApportionmentEngineService
-    // No gás automático, se houver loja fora do SAP com valor/consumo transferido, a Área Comum recebe a diferença
-    const hasExcludedGasTransfer =
-      excludedSapCount > 0 && (excludedSapCost > 0 || tenantsConsumption > 0);
-    const isGasProportional = type === 'gas' && bill.gasAutoDistribute !== false && !hasExcludedGasTransfer;
-
-    const commonArea = calculateCommonArea(
-      totalConsumption,
-      totalBill,
-      tenantsConsumption,
-      tenantsCost,
-      acConsumption,
-      acCost,
-      isGasProportional
-    );
-
-    return {
-       totalBill,
-       totalConsumption,
-       unitPrice,
-       tenantsCost,
-       commonAreaCost: commonArea.cost,
-       commonAreaPct: commonArea.costPct,
-       acCost,
-       isOverMetered: Boolean(commonArea.isOverMetered),
-       overMeteringConsumption: commonArea.overMeteringConsumption || 0,
-       overMeteringCost: commonArea.overMeteringCost || 0,
-       excludedSapCount,
-       excludedSapCost
-    };
+    return computeMonthlyDashboardMetrics({
+      type,
+      monthKey,
+      bill: this.historyService.getBill(type, monthKey),
+      monthlyLists: this.storeService.monthlyStoreLists()
+    });
   });
 
-  // Helper to filter stores by utility flag
   getRelevantStores() {
-    const all = this.storeService.stores();
-    const type = this.selectedUtility();
-    return all.filter(s => {
-      if (type === 'luz') return s.usesLuz;
-      if (type === 'agua') return s.usesAgua;
-      if (type === 'gas') return s.usesGas;
-      return false;
-    });
+    return filterStoresByUtility(this.storeService.stores(), this.selectedUtility());
   }
 
   monthlyTopStores = computed(() => {
-     const data = this.monthlyMetrics();
-     if (data.totalBill === 0 && data.tenantsCost === 0) return [];
-     
-     const year = this.selectedYear();
-     const monthStr = (this.selectedMonthIndex() + 1).toString().padStart(2, '0');
-     const monthKey = `${year}-${monthStr}`;
-     const type = this.selectedUtility();
-     const monthlyLists = this.storeService.monthlyStoreLists();
-     if (!this.isMonthRegisteredForUtility(type, monthKey, monthlyLists)) return [];
+    const monthKey = `${this.selectedYear()}-${(this.selectedMonthIndex() + 1).toString().padStart(2, '0')}`;
+    const type = this.selectedUtility();
+    const monthlyLists = this.storeService.monthlyStoreLists();
+    const hasAnyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(`${type}_`));
+    const stores = hasAnyListsForType
+      ? this.storeService.getStoresForMonth(type, monthKey, true)
+      : this.getRelevantStores();
 
-     const bill = this.historyService.getBill(type, monthKey);
-     if (!bill || !bill.readings) return [];
-
-     const hasAnyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(`${type}_`));
-     const stores = hasAnyListsForType
-       ? this.storeService.getStoresForMonth(type, monthKey, true)
-       : this.getRelevantStores();
-
-     return stores.map(store => {
-         let r: any = bill.readings[store.id];
-         if (!r && !hasAnyListsForType) {
-           const nLuc = normalizeLuc(store.luc);
-           const nContr = normalizeContract(store.contrato);
-           const nName = normalizeStoreName(store.name);
-
-           for (const [rid, readVal] of Object.entries(bill.readings)) {
-             const rObj = readVal as any;
-             if (rObj && typeof rObj === 'object') {
-               if (nLuc && normalizeLuc(rObj.luc) === nLuc) { r = rObj; break; }
-               if (nContr && normalizeContract(rObj.contrato) === nContr) { r = rObj; break; }
-               if (nName && normalizeStoreName(rObj.storeName) === nName) { r = rObj; break; }
-             }
-             const matchStore = stores.find(s => s.id === rid);
-             if (matchStore) {
-               if (nLuc && normalizeLuc(matchStore.luc) === nLuc) { r = readVal; break; }
-               if (nContr && normalizeContract(matchStore.contrato) === nContr) { r = readVal; break; }
-               if (nName && normalizeStoreName(matchStore.name) === nName) { r = readVal; break; }
-             }
-           }
-         }
-
-         if (r === undefined) return null;
-
-         // Lojas fora do SAP não geram cobrança direta ao lojista
-         if (r && typeof r === 'object' && r.excludedFromBill) {
-           return null;
-         }
-
-         let cons = 0;
-         if (r && typeof r === 'object') {
-           cons = r.calculatedConsumption ?? r.consumption ?? 0;
-         } else if (typeof r === 'number') {
-           cons = r;
-         }
-
-         let cost = 0;
-         if (r && typeof r === 'object' && r.cost !== undefined && r.cost !== null && !isNaN(Number(r.cost))) {
-           cost = Number(r.cost);
-         } else {
-           const extraGas = type === 'gas' && r && typeof r === 'object'
-             ? (Number(r.fluxoCost) || 0) + (Number(r.adjustmentAdd) || 0)
-             : 0;
-           cost = (cons * data.unitPrice) + extraGas;
-         }
-         
-         return {
-            name: store.name,
-            consumption: cons,
-            cost: cost
-         };
-     })
-     .filter((s): s is { name: string; consumption: number; cost: number } => s !== null && s.cost > 0)
-     .sort((a, b) => b.cost - a.cost);
+    return computeMonthlyTopStores({
+      type,
+      monthKey,
+      bill: this.historyService.getBill(type, monthKey),
+      monthlyMetrics: this.monthlyMetrics(),
+      monthlyLists,
+      stores
+    });
   });
 
   topStoresAnnual = computed(() => {
-     // Aggregate all months
-     const year = this.selectedYear();
-     const type = this.selectedUtility();
-     const allData = this.historyService.getAllData();
-     const monthlyLists = this.storeService.monthlyStoreLists();
-     const hasAnyListsForType = Object.keys(monthlyLists).some(k => k.startsWith(`${type}_`));
-     const storeMap = new Map<string, number>(); // Name -> Cost
-
-     const relevantStores = this.getRelevantStores();
-     relevantStores.forEach(s => storeMap.set(s.name, 0));
-
-     for(let i=1; i<=12; i++) {
-        const monthKey = `${year}-${i.toString().padStart(2, '0')}`;
-        if (!this.isMonthRegisteredForUtility(type, monthKey, monthlyLists)) continue;
-
-        const key = `${type}_${monthKey}`;
-        const bill = allData[key];
-        if (bill) {
-           // Calculate unit price for that month
-           const totalBill = (bill.costItems || []).reduce((acc:any, x:any) => acc + parsePtBrNumber(x?.value), 0);
-           let totalCons = 0;
-           if (type==='luz') {
-              const c:any = bill.consumptionInput||{};
-              totalCons = parsePtBrNumber(c.bss1)+parsePtBrNumber(c.bss2)+parsePtBrNumber(c.bss3)+parsePtBrNumber(c.bss4);
-           } else {
-              totalCons = parsePtBrNumber(bill.consumptionInput);
-           }
-           const price = calculateUnitPrice(totalBill, totalCons);
-
-           const storesForMonth = hasAnyListsForType
-             ? this.storeService.getStoresForMonth(type, monthKey, true)
-             : relevantStores;
-
-           if (bill.readings) {
-              storesForMonth.forEach(s => {
-                 let r: any = bill.readings[s.id];
-                 if (!r && !hasAnyListsForType) {
-                   const nLuc = normalizeLuc(s.luc);
-                   const nContr = normalizeContract(s.contrato);
-                   const nName = normalizeStoreName(s.name);
-
-                   for (const [rid, readVal] of Object.entries(bill.readings)) {
-                     const rObj = readVal as any;
-                     if (rObj && typeof rObj === 'object') {
-                       if (nLuc && normalizeLuc(rObj.luc) === nLuc) { r = rObj; break; }
-                       if (nContr && normalizeContract(rObj.contrato) === nContr) { r = rObj; break; }
-                       if (nName && normalizeStoreName(rObj.storeName) === nName) { r = rObj; break; }
-                     }
-                     const matchStore = storesForMonth.find(st => st.id === rid);
-                     if (matchStore) {
-                       if (nLuc && normalizeLuc(matchStore.luc) === nLuc) { r = readVal; break; }
-                       if (nContr && normalizeContract(matchStore.contrato) === nContr) { r = readVal; break; }
-                       if (nName && normalizeStoreName(matchStore.name) === nName) { r = readVal; break; }
-                     }
-                   }
-                 }
-
-                 if (r === undefined) return;
-                 if (r && typeof r === 'object' && r.excludedFromBill) return;
-
-                 let cons = 0;
-                 if (r && typeof r === 'object') {
-                   cons = r.calculatedConsumption ?? r.consumption ?? 0;
-                 } else if (typeof r === 'number') {
-                   cons = r;
-                 }
-
-                 let cost = 0;
-                 if (r && typeof r === 'object' && r.cost !== undefined && r.cost !== null && !isNaN(Number(r.cost))) {
-                   cost = Number(r.cost);
-                 } else {
-                   const extraGas = type === 'gas' && r && typeof r === 'object'
-                     ? (Number(r.fluxoCost) || 0) + (Number(r.adjustmentAdd) || 0)
-                     : 0;
-                   cost = (cons * price) + extraGas;
-                 }
-                 
-                 const current = storeMap.get(s.name) || 0;
-                 storeMap.set(s.name, current + cost);
-              });
-           }
-        }
-     }
-
-     return Array.from(storeMap.entries())
-        .map(([name, totalCost]) => ({ name, totalCost }))
-        .filter(s => s.totalCost > 0)
-        .sort((a,b) => b.totalCost - a.totalCost)
-        .slice(0, 10);
+    const type = this.selectedUtility();
+    return computeAnnualTopStores({
+      year: this.selectedYear(),
+      type,
+      allData: this.historyService.getAllData(),
+      monthlyLists: this.storeService.monthlyStoreLists(),
+      relevantStores: this.getRelevantStores(),
+      getStoresForMonth: (monthKey) => this.storeService.getStoresForMonth(type, monthKey, true)
+    });
   });
 
   maxStoreCostAnnual = computed(() => {
-     const max = Math.max(0, ...this.topStoresAnnual().map(s => s.totalCost));
-     return max > 0 ? max : 1;
+    const max = Math.max(0, ...this.topStoresAnnual().map(s => s.totalCost));
+    return max > 0 ? max : 1;
   });
 
   private onWindowResize = () => {
@@ -855,10 +522,7 @@ export class DashboardComponent {
       .range([height, 0]);
 
     const yAxis = svg.append('g')
-      .call(d3.axisLeft(y).ticks(5).tickFormat((d: any) => {
-        const val = Number(d) || 0;
-        return val >= 1000 ? `R$${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k` : `R$${val.toFixed(0)}`;
-      }));
+      .call(d3.axisLeft(y).ticks(5).tickFormat((d: any) => formatCompactBrlTick(Number(d))));
     yAxis.selectAll('text')
       .style('fill', axisColor)
       .style('opacity', 0.85)
@@ -899,10 +563,7 @@ export class DashboardComponent {
       .attr('x', (d: any) => x(d.label)! + x.bandwidth() / 2)
       .attr('y', (d: any) => y(d.cost) - 5)
       .attr('text-anchor', 'middle')
-      .text((d: any) => {
-        if (d.cost <= 0) return '';
-        return d.cost >= 1000 ? `${(d.cost / 1000).toFixed(1)}k` : `${d.cost.toFixed(0)}`;
-      })
+      .text((d: any) => formatCompactBarValue(d.cost))
       .style('font-size', '10px')
       .style('fill', axisColor);
   }
@@ -967,9 +628,7 @@ export class DashboardComponent {
        .style("fill", "#94a3b8")
        .style("text-transform", "uppercase");
     
-    const totalLabel = m.totalBill >= 1000
-      ? `R$ ${(m.totalBill / 1000).toFixed(1)}k`
-      : `R$ ${m.totalBill.toFixed(0)}`;
+    const totalLabel = formatPieCenterTotal(m.totalBill);
 
     svg.append("text")
        .attr("text-anchor", "middle")

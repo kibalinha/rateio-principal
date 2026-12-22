@@ -15,6 +15,8 @@ export interface MeterSwapApplyEvent {
   newMeterCurrentReading: number;
   oldConstant: number;
   newConstant: number;
+  adjustment?: number;
+  fcm?: number;
   oldRollover: boolean;
   newRollover: boolean;
   totalConsumption: number;
@@ -427,6 +429,8 @@ export class MeterSwapModalComponent implements OnChanges {
     const newCurr = this.toFiniteOrZero(this.newMeterCurrentReading);
     const oldConst = this.toPositiveOrDefault(this.oldConstant, 1);
     const newConst = this.toPositiveOrDefault(this.newConstant, oldConst);
+    const adj = this.toPositiveOrDefault(this.adjustment, 1);
+    const fcmVal = this.toPositiveOrDefault(this.fcm, 1);
     const totalConsumption = this.preview.totalConsumption;
     const note = this.generatedNote;
 
@@ -437,6 +441,8 @@ export class MeterSwapModalComponent implements OnChanges {
       newMeterCurrentReading: newCurr,
       oldConstant: oldConst,
       newConstant: newConst,
+      adjustment: adj,
+      fcm: this.isGas ? fcmVal : undefined,
       oldRollover: this.oldRollover,
       newRollover: this.newRollover,
       totalConsumption,

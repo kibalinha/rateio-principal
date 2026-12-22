@@ -14,6 +14,7 @@ export type AuditLogAction =
   | 'manager_approve'
   | 'freeze_month'
   | 'unfreeze_month'
+  | 'approval_reset'
   | 'meter_swap';
 
 export interface AuditLogEntry {

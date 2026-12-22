@@ -350,15 +350,27 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Provedor inválido' });
   }
 
+  const setProviderTelemetryHeaders = () => {
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('X-AI-Provider', provider);
+      res.setHeader('X-AI-Latency-Ms', String(Math.max(0, Date.now() - startedAt)));
+    }
+  };
+
   if (!isPlainObject(payload)) {
+    setProviderTelemetryHeaders();
     return res.status(400).json({ error: 'Payload inválido' });
   }
 
   try {
     if (provider === 'groq') {
       const key = process.env.GROQ_API_KEY;
-      if (!key) return res.status(503).json({ error: 'Groq não configurado no servidor' });
+      if (!key) {
+        setProviderTelemetryHeaders();
+        return res.status(503).json({ error: 'Groq não configurado no servidor' });
+      }
       if (typeof model !== 'string' || !GROQ_MODELS.has(model)) {
+        setProviderTelemetryHeaders();
         return res.status(400).json({ error: 'Modelo não permitido' });
       }
 
@@ -373,8 +385,12 @@ export default async function handler(req, res) {
 
     if (provider === 'gemini') {
       const key = process.env.GEMINI_API_KEY || process.env.API_KEY;
-      if (!key) return res.status(503).json({ error: 'Gemini não configurado no servidor' });
+      if (!key) {
+        setProviderTelemetryHeaders();
+        return res.status(503).json({ error: 'Gemini não configurado no servidor' });
+      }
       if (typeof model !== 'string' || !GEMINI_MODELS.has(model)) {
+        setProviderTelemetryHeaders();
         return res.status(400).json({ error: 'Modelo não permitido' });
       }
 
@@ -392,8 +408,12 @@ export default async function handler(req, res) {
 
     if (provider === 'openrouter') {
       const key = process.env.OPENROUTER_API_KEY;
-      if (!key) return res.status(503).json({ error: 'OpenRouter não configurado no servidor' });
+      if (!key) {
+        setProviderTelemetryHeaders();
+        return res.status(503).json({ error: 'OpenRouter não configurado no servidor' });
+      }
       if (typeof model !== 'string' || !OPENROUTER_MODELS.has(model)) {
+        setProviderTelemetryHeaders();
         return res.status(400).json({ error: 'Modelo não permitido' });
       }
 
@@ -412,8 +432,10 @@ export default async function handler(req, res) {
       return await forwardUpstreamJson(res, upstream, { provider: 'openrouter', startedAt });
     }
 
+    setProviderTelemetryHeaders();
     return res.status(400).json({ error: 'Provedor inválido' });
   } catch (err) {
+    setProviderTelemetryHeaders();
     if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
       return res.status(504).json({ error: 'Tempo limite excedido ao contatar o provedor de IA' });
     }

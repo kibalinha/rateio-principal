@@ -15,6 +15,7 @@ const ACTION_LABELS: Record<string, string> = {
   evidence_rule_change: 'Regra de evidência',
   analyst_review: 'Revisão do analista',
   manager_approve: 'Aprovação gerencial',
+  approval_reset: 'Reinício de Aprovação',
   freeze_month: 'Fechamento/congelamento',
   unfreeze_month: 'Reabertura do mês'
 };
@@ -30,6 +31,7 @@ const ACTION_BADGE_CLASSES: Record<string, string> = {
   evidence_rule_change: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-300 dark:border-fuchsia-800',
   analyst_review: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800',
   manager_approve: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800',
+  approval_reset: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700',
   freeze_month: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
   unfreeze_month: 'bg-lime-50 text-lime-700 border-lime-200 dark:bg-lime-950/60 dark:text-lime-300 dark:border-lime-800'
 };
@@ -46,6 +48,7 @@ const ACTION_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'evidence_rule_change', label: ACTION_LABELS['evidence_rule_change'] },
   { value: 'analyst_review', label: ACTION_LABELS['analyst_review'] },
   { value: 'manager_approve', label: ACTION_LABELS['manager_approve'] },
+  { value: 'approval_reset', label: ACTION_LABELS['approval_reset'] },
   { value: 'freeze_month', label: ACTION_LABELS['freeze_month'] },
   { value: 'unfreeze_month', label: ACTION_LABELS['unfreeze_month'] }
 ];

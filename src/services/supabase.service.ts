@@ -7,11 +7,28 @@ import { MeterPhotoRecord } from './indexed-db.service';
 import { OcrFeedbackEntry } from '../models';
 import {
   SupabaseBillRowSchema,
-  SupabaseHiddenFromTechUtilitySchema,
   SupabaseMeterPhotoRowSchema,
   SupabaseRealtimeRecordSchema,
   SupabaseStoreRowSchema,
 } from '../models/schemas/supabase.schema';
+import { SUPABASE_SCHEMA_SQL } from './supabase-schema.sql';
+import {
+  GovernanceTable,
+  HiddenFromTechPayload,
+  HiddenFromTechResult,
+  deleteClosingApprovalInRepo,
+  fetchAuditLogsFromRepo,
+  fetchClosingApprovalsFromRepo,
+  fetchHiddenFromTechFromRepo,
+  fetchMonthlyStoreListsFromRepo,
+  fetchVariationConfigsFromRepo,
+  insertAuditLogInRepo,
+  subscribeToGovernanceChangesInRepo,
+  syncHiddenFromTechInRepo,
+  syncMonthlyStoreListsInRepo,
+  upsertClosingApprovalInRepo,
+  upsertVariationConfigInRepo,
+} from './supabase-governance.repo';
 
 export interface SupabasePhotoChangePayload {
   eventType?: string;
@@ -60,216 +77,7 @@ export class SupabaseService {
   /**
    * Script SQL completo e idempotente para criação das tabelas no Supabase SQL Editor
    */
-  readonly schemaSql = `
--- =========================================================================
--- BANCO DE DADOS SHOPPING RATEIO - SUPABASE POSTGRESQL SCHEMA
--- Execute este script no SQL Editor do Supabase (Dashboard -> SQL Editor)
--- =========================================================================
-
--- 1. Tabela de Lojas / Inquilinos (stores)
-CREATE TABLE IF NOT EXISTS public.stores (
-  id TEXT PRIMARY KEY,
-  luc TEXT NOT NULL,
-  contrato TEXT,
-  name TEXT NOT NULL,
-  route_order INTEGER,
-  meter_number TEXT,
-  active BOOLEAN DEFAULT TRUE,
-  deactivated_at TEXT,
-  deactivation_reason TEXT,
-  uses_luz BOOLEAN DEFAULT TRUE,
-  uses_agua BOOLEAN DEFAULT TRUE,
-  uses_gas BOOLEAN DEFAULT FALSE,
-  created_at TIMESTAMPTZ DEFAULT NOW(),
-  updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- Garante colunas de rota e medidor em bancos já criados
-ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS route_order INTEGER;
-ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS meter_number TEXT;
-
--- 2. Tabela de Fechamentos Mensais de Rateio (bills)
-CREATE TABLE IF NOT EXISTS public.bills (
-  id TEXT PRIMARY KEY,           -- Ex: 'luz_2026-10' ou 'agua_2026-10'
-  type TEXT NOT NULL,            -- 'luz', 'agua', 'gas'
-  month TEXT NOT NULL,           -- 'YYYY-MM'
-  data JSONB NOT NULL,           -- Leituras, custos e rateio completo
-  updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 3. Tabela de Evidências Fotográficas dos Medidores (meter_photos)
-CREATE TABLE IF NOT EXISTS public.meter_photos (
-  id TEXT PRIMARY KEY,           -- Ex: 'luz_2026-10_storeId'
-  type TEXT NOT NULL,            -- 'luz', 'agua', 'gas'
-  month TEXT NOT NULL,           -- 'YYYY-MM'
-  store_id TEXT NOT NULL,
-  store_name TEXT NOT NULL,
-  luc TEXT NOT NULL,
-  reading_value NUMERIC DEFAULT 0,
-  photo_data_url TEXT NOT NULL,  -- Base64 comprimida com marca d'água
-  captured_at TIMESTAMPTZ DEFAULT NOW(),
-  note TEXT
-);
-
--- 4. Tabela de Fila de Sincronização Offline (sync_queue)
-CREATE TABLE IF NOT EXISTS public.sync_queue (
-  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  type TEXT NOT NULL,
-  month TEXT NOT NULL,
-  data JSONB NOT NULL,
-  timestamp TIMESTAMPTZ DEFAULT NOW(),
-  synced BOOLEAN DEFAULT FALSE
-);
-
--- 5. Tabela de Feedbacks do OCR (Opcional - o app também sincroniza via bills)
-CREATE TABLE IF NOT EXISTS public.ocr_feedbacks (
-  id TEXT PRIMARY KEY,
-  store_id TEXT NOT NULL,
-  store_name TEXT NOT NULL,
-  utility_type TEXT NOT NULL,
-  month TEXT NOT NULL,
-  ocr_value NUMERIC NOT NULL,
-  final_value NUMERIC NOT NULL,
-  was_corrected BOOLEAN DEFAULT FALSE,
-  detected_digits TEXT,
-  meter_type TEXT,
-  confidence TEXT,
-  provider TEXT,
-  model_name TEXT,
-  fallback_used BOOLEAN DEFAULT FALSE,
-  confirmed_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 5b. Tabelas de Governança, Auditoria e Configurações Multi-Usuário
-CREATE TABLE IF NOT EXISTS public.rateio_audit_logs (
-  id TEXT PRIMARY KEY,
-  timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  actor TEXT NOT NULL,
-  action TEXT NOT NULL,
-  utility_type TEXT NOT NULL,
-  month TEXT NOT NULL,
-  store_id TEXT,
-  luc TEXT,
-  field TEXT,
-  previous_value JSONB,
-  new_value JSONB,
-  reason TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_rateio_audit_logs_utility_month
-  ON public.rateio_audit_logs (utility_type, month, timestamp DESC);
-
-CREATE INDEX IF NOT EXISTS idx_rateio_audit_logs_store_id
-  ON public.rateio_audit_logs (store_id);
-
-CREATE TABLE IF NOT EXISTS public.rateio_closing_approvals (
-  id TEXT PRIMARY KEY,
-  utility_type TEXT NOT NULL,
-  month TEXT NOT NULL,
-  stage TEXT NOT NULL DEFAULT 'pending',
-  analyst_reviewed_by TEXT,
-  analyst_reviewed_at TIMESTAMPTZ,
-  manager_approved_by TEXT,
-  manager_approved_at TIMESTAMPTZ,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.rateio_variation_configs (
-  utility_type TEXT PRIMARY KEY,
-  threshold_pct INTEGER NOT NULL DEFAULT 30,
-  require_evidence_for_high_variation BOOLEAN NOT NULL DEFAULT FALSE,
-  updated_by TEXT,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- 6. Habilitar Row Level Security (RLS) com Acesso Aberto para a Chave Publicada
-ALTER TABLE public.stores ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.bills ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.meter_photos ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.sync_queue ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.ocr_feedbacks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.rateio_audit_logs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.rateio_closing_approvals ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.rateio_variation_configs ENABLE ROW LEVEL SECURITY;
-
--- Políticas de Leitura e Escrita Públicas (Chave Publishable / Anônima)
--- Para restringir a usuários autenticados (Supabase Auth), troque USING (true) WITH CHECK (true)
--- por: TO authenticated USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL)
-DROP POLICY IF EXISTS "Public access for stores" ON public.stores;
-CREATE POLICY "Public access for stores" ON public.stores FOR ALL USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for bills" ON public.bills;
-CREATE POLICY "Public access for bills" ON public.bills FOR ALL USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for meter_photos" ON public.meter_photos;
-CREATE POLICY "Public access for meter_photos" ON public.meter_photos FOR ALL USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for sync_queue" ON public.sync_queue;
-CREATE POLICY "Public access for sync_queue" ON public.sync_queue FOR ALL USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for ocr_feedbacks" ON public.ocr_feedbacks;
-CREATE POLICY "Public access for ocr_feedbacks" ON public.ocr_feedbacks FOR ALL USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for rateio_audit_logs" ON public.rateio_audit_logs;
-DROP POLICY IF EXISTS "Public select for rateio_audit_logs" ON public.rateio_audit_logs;
-CREATE POLICY "Public select for rateio_audit_logs" ON public.rateio_audit_logs FOR SELECT USING (true);
-
-DROP POLICY IF EXISTS "Public insert for rateio_audit_logs" ON public.rateio_audit_logs;
-CREATE POLICY "Public insert for rateio_audit_logs" ON public.rateio_audit_logs FOR INSERT WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for rateio_closing_approvals" ON public.rateio_closing_approvals;
-CREATE POLICY "Public access for rateio_closing_approvals" ON public.rateio_closing_approvals FOR ALL USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Public access for rateio_variation_configs" ON public.rateio_variation_configs;
-CREATE POLICY "Public access for rateio_variation_configs" ON public.rateio_variation_configs FOR ALL USING (true) WITH CHECK (true);
-
--- 6. Habilitar Realtime nas Tabelas (idempotente)
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.stores;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.bills;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.meter_photos;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.rateio_audit_logs;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.rateio_closing_approvals;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.rateio_variation_configs;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
--- 7. Criar Bucket de Armazenamento de Fotos no Supabase Storage (meter-photos)
-INSERT INTO storage.buckets (id, name, public) 
-VALUES ('meter-photos', 'meter-photos', true) 
-ON CONFLICT (id) DO UPDATE SET public = true;
-
--- Políticas de Acesso Público ao Bucket de Fotos
-DROP POLICY IF EXISTS "Public access to meter-photos" ON storage.objects;
-CREATE POLICY "Public access to meter-photos" ON storage.objects 
-FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos');
-`;
+  readonly schemaSql = SUPABASE_SCHEMA_SQL;
 
   constructor() {
     this.initClient();
@@ -953,353 +761,73 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
     return res.entries;
   }
 
-  /**
-   * Sincroniza as chaves de API da IA com a nuvem para que técnicos no celular não precisem configurá-las manualmente.
-   */
-  async syncSystemAiKeys(groqKey?: string, geminiKey?: string): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const { error } = await client.from('bills').upsert({
-        id: '__system_ai_keys__',
-        type: 'config',
-        month: 'global',
-        data: { groqKey: groqKey || '', geminiKey: geminiKey || '' },
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
-      return !error;
-    } catch {
-      return false;
-    }
-  }
+  /** @deprecated Chaves de API de IA devem residir apenas no servidor (`/api/ai`). */
+  async syncSystemAiKeys(_groqKey?: string, _geminiKey?: string): Promise<boolean> { return false; }
 
-  /**
-   * Busca as chaves de IA compartilhadas pelo administrador no Supabase.
-   */
+  /** Busca as chaves de IA compartilhadas pelo administrador no Supabase. */
   async fetchSystemAiKeys(): Promise<{ groqKey?: string; geminiKey?: string } | null> {
     try {
-      const client = this.getClient();
-      const { data, error } = await client
-        .from('bills')
-        .select('data')
-        .eq('id', '__system_ai_keys__')
-        .maybeSingle();
-      if (error || !data || !data.data) return null;
-      return data.data as { groqKey?: string; geminiKey?: string };
-    } catch {
-      return null;
-    }
+      const { data, error } = await this.getClient().from('bills').select('data').eq('id', '__system_ai_keys__').maybeSingle();
+      return !error && data?.data ? (data.data as { groqKey?: string; geminiKey?: string }) : null;
+    } catch { return null; }
   }
 
-  /**
-   * Sincroniza as listas de lojas por vigência mensal no Supabase (configuração compartilhada).
-   */
   async syncMonthlyStoreLists(lists: Record<string, string[]>): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const { error } = await client.from('bills').upsert({
-        id: '__monthly_store_lists_v1__',
-        type: 'config',
-        month: 'global',
-        data: { lists },
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
-      return !error;
-    } catch {
-      return false;
-    }
+    return syncMonthlyStoreListsInRepo(() => this.getClient(), lists);
   }
 
-  /**
-   * Busca as listas de lojas por vigência mensal armazenadas no Supabase.
-   */
   async fetchMonthlyStoreLists(): Promise<Record<string, string[]> | null> {
-    try {
-      const client = this.getClient();
-      const { data, error } = await client
-        .from('bills')
-        .select('data')
-        .eq('id', '__monthly_store_lists_v1__')
-        .maybeSingle();
-
-      if (!error && data && data.data && data.data.lists) {
-        return data.data.lists as Record<string, string[]>;
-      }
-      return null;
-    } catch {
-      return null;
-    }
+    return fetchMonthlyStoreListsFromRepo(() => this.getClient());
   }
 
-  /**
-   * Sincroniza a configuração independente por utilidade (Luz, Água, Gás) de lojas ocultas para o Técnico em Campo (TEC) no Supabase.
-   */
   async syncHiddenFromTech(
-    payloadOrHiddenIds:
-      | {
-          version: 2;
-          byUtility: {
-            luz: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
-            agua: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
-            gas: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
-          };
-        }
-      | string[],
+    payloadOrHiddenIds: HiddenFromTechPayload,
     legacyHiddenLucs: string[] = []
   ): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const dataPayload = Array.isArray(payloadOrHiddenIds)
-        ? { hiddenIds: payloadOrHiddenIds, hiddenLucs: legacyHiddenLucs }
-        : payloadOrHiddenIds;
-
-      const { error } = await client.from('bills').upsert({
-        id: '__hidden_from_tech_v1__',
-        type: 'config',
-        month: 'global',
-        data: dataPayload,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
-      return !error;
-    } catch {
-      return false;
-    }
+    return syncHiddenFromTechInRepo(() => this.getClient(), payloadOrHiddenIds, legacyHiddenLucs);
   }
 
-  /**
-   * Busca a configuração por utilidade (Luz, Água, Gás) de lojas ocultas para o Técnico em Campo (TEC) no Supabase,
-   * preservando retrocompatibilidade transparente com o formato v1 legado.
-   */
-  async fetchHiddenFromTech(): Promise<{
-    version?: number;
-    byUtility?: {
-      luz: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
-      agua: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
-      gas: { hiddenIds: string[]; hiddenLucs: string[]; hiddenContratos?: string[] };
-    };
-    hiddenIds: string[];
-    hiddenLucs: string[];
-  } | null> {
-    try {
-      const client = this.getClient();
-      const { data, error } = await client
-        .from('bills')
-        .select('data')
-        .eq('id', '__hidden_from_tech_v1__')
-        .maybeSingle();
-
-      if (!error && data && data.data) {
-        const raw = data.data;
-        if (raw.byUtility && typeof raw.byUtility === 'object') {
-          const norm = (u: unknown) => {
-            const parsed = SupabaseHiddenFromTechUtilitySchema.safeParse(u);
-            return parsed.success
-              ? parsed.data
-              : { hiddenIds: [], hiddenLucs: [], hiddenContratos: [] };
-          };
-          return {
-            version: 2,
-            byUtility: {
-              luz: norm(raw.byUtility.luz),
-              agua: norm(raw.byUtility.agua),
-              gas: norm(raw.byUtility.gas)
-            },
-            hiddenIds: [],
-            hiddenLucs: []
-          };
-        }
-
-        return {
-          hiddenIds: Array.isArray(raw.hiddenIds) ? raw.hiddenIds : [],
-          hiddenLucs: Array.isArray(raw.hiddenLucs) ? raw.hiddenLucs : [],
-        };
-      }
-      return null;
-    } catch {
-      return null;
-    }
+  async fetchHiddenFromTech(): Promise<HiddenFromTechResult | null> {
+    return fetchHiddenFromTechFromRepo(() => this.getClient());
   }
 
-  private isGovernanceMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
-    if (!error) return false;
-    const code = error.code;
-    const msg = error.message || '';
-    return (
-      code === 'PGRST205' ||
-      code === '42P01' ||
-      msg.includes('Could not find the table') ||
-      msg.includes('schema cache') ||
-      msg.includes('does not exist')
-    );
-  }
-
-  /**
-   * Busca logs de auditoria no Supabase (opcionalmente filtrados por utilidade e mês).
-   * Retorna null graciosamente caso a tabela ainda não exista ou haja falha de rede.
-   */
   async fetchAuditLogs(utilityType?: string, month?: string): Promise<any[] | null> {
-    try {
-      const client = this.getClient();
-      let query = client
-        .from('rateio_audit_logs')
-        .select('*')
-        .order('timestamp', { ascending: false })
-        .limit(500);
-
-      if (utilityType) {
-        query = query.eq('utility_type', utilityType);
-      }
-      if (month) {
-        query = query.eq('month', month);
-      }
-
-      const { data, error } = await query;
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao buscar logs de auditoria no Supabase:', error);
-        }
-        return null;
-      }
-
-      return Array.isArray(data) ? data : [];
-    } catch {
-      return null;
-    }
+    return fetchAuditLogsFromRepo(() => this.getClient(), utilityType, month);
   }
 
-  /**
-   * Insere (de forma idempotente e append-only, sem UPDATE) um registro de auditoria no Supabase.
-   */
   async insertAuditLog(entry: Record<string, unknown>): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const { error } = await client
-        .from('rateio_audit_logs')
-        .upsert(entry, { onConflict: 'id', ignoreDuplicates: true });
-
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao salvar log de auditoria no Supabase:', error);
-        }
-        return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
+    return insertAuditLogInRepo(() => this.getClient(), entry);
   }
 
-  /**
-   * Busca aprovações de fechamento em 2 níveis armazenadas no Supabase.
-   */
   async fetchClosingApprovals(): Promise<any[] | null> {
-    try {
-      const client = this.getClient();
-      const { data, error } = await client
-        .from('rateio_closing_approvals')
-        .select('*');
-
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao buscar aprovações de fechamento no Supabase:', error);
-        }
-        return null;
-      }
-
-      return Array.isArray(data) ? data : [];
-    } catch {
-      return null;
-    }
+    return fetchClosingApprovalsFromRepo(() => this.getClient());
   }
 
-  /**
-   * Salva ou atualiza uma aprovação de fechamento em 2 níveis no Supabase.
-   */
   async upsertClosingApproval(record: Record<string, unknown>): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const { error } = await client
-        .from('rateio_closing_approvals')
-        .upsert(record, { onConflict: 'id' });
-
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao salvar aprovação de fechamento no Supabase:', error);
-        }
-        return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
+    return upsertClosingApprovalInRepo(() => this.getClient(), record);
   }
 
-  /**
-   * Remove uma aprovação de fechamento no Supabase (ao reiniciar aprovação do mês).
-   */
   async deleteClosingApproval(utilityType: string, month: string): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const id = `${utilityType}:${month}`;
-      const { error } = await client
-        .from('rateio_closing_approvals')
-        .delete()
-        .eq('id', id);
-
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao excluir aprovação de fechamento no Supabase:', error);
-        }
-        return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
+    return deleteClosingApprovalInRepo(() => this.getClient(), utilityType, month);
   }
 
-  /**
-   * Busca configurações de limiar de variação e exigência de evidência no Supabase.
-   */
   async fetchVariationConfigs(): Promise<any[] | null> {
-    try {
-      const client = this.getClient();
-      const { data, error } = await client
-        .from('rateio_variation_configs')
-        .select('*');
+    return fetchVariationConfigsFromRepo(() => this.getClient());
+  }
 
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao buscar configurações de variação no Supabase:', error);
-        }
-        return null;
-      }
-
-      return Array.isArray(data) ? data : [];
-    } catch {
-      return null;
-    }
+  async upsertVariationConfig(config: Record<string, unknown>): Promise<boolean> {
+    return upsertVariationConfigInRepo(() => this.getClient(), config);
   }
 
   /**
-   * Salva ou atualiza a configuração de variação de uma utilidade no Supabase.
+   * Assina alterações em tempo real nas 3 tabelas de governança.
    */
-  async upsertVariationConfig(config: Record<string, unknown>): Promise<boolean> {
-    try {
-      const client = this.getClient();
-      const { error } = await client
-        .from('rateio_variation_configs')
-        .upsert(config, { onConflict: 'utility_type' });
-
-      if (error) {
-        if (!this.isGovernanceMissingTableError(error)) {
-          console.warn('Erro ao salvar configuração de variação no Supabase:', error);
-        }
-        return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
+  subscribeToGovernanceChanges(onChange: (table: GovernanceTable) => void): () => void {
+    return subscribeToGovernanceChangesInRepo(
+      () => this.getClient(),
+      onChange,
+      entry => this.addLog(entry)
+    );
   }
 
   private addLog(entry: string) {

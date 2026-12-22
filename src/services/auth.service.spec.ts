@@ -33,6 +33,16 @@ describe('AuthService - ADMIN_PASSWORD e Proteção Contra Força Bruta', () => 
     expect(service.validateAdminPassword('super-secret-password')).toBe(true);
   });
 
+  it('deve rejeitar "admin123" em host de produção (ex: rateio.vercel.app) quando ADMIN_PASSWORD não estiver definido', () => {
+    (globalThis as any).window = {
+      location: { hostname: 'rateio.vercel.app' },
+      __env: {}
+    };
+
+    expect(service.validateAdminPassword('admin123')).toBe(false);
+    expect(service.validateAdminPassword('')).toBe(false);
+  });
+
   it('deve bloquear temporariamente após 5 tentativas inválidas seguidas e rejeitar até a senha correta durante o bloqueio', () => {
     for (let i = 0; i < 4; i++) {
       expect(service.validateAdminPassword('wrong')).toBe(false);
@@ -91,6 +101,17 @@ describe('AuthService - ADMIN_PASSWORD e Proteção Contra Força Bruta', () => 
 
     authCb!('SIGNED_IN', { user: { email: 'attacker+admin@evil.com' } });
     expect(authSvc.currentUserRole()).toBe('TEC');
+
+    authCb!('SIGNED_IN', { user: { email: 'herrypotterluizfelipe95@gmail.com' } });
+    expect(authSvc.currentUserRole()).toBe('TEC');
+
+    (globalThis as any).window = {
+      __env: { ADMIN_EMAILS: 'allowlisted@shopping.com, outro@shopping.com' }
+    };
+    authCb!('SIGNED_IN', { user: { email: 'ALLOWLISTED@shopping.com' } });
+    expect(authSvc.currentUserRole()).toBe('ADM');
+    authSvc.setRole('TEC');
+    (globalThis as any).window = {};
 
     authCb!('SIGNED_IN', { user: { email: 'gestor@shopping.com', app_metadata: { role: 'ADM' } } });
     expect(authSvc.currentUserRole()).toBe('ADM');

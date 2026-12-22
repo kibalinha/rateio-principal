@@ -63,7 +63,6 @@ export class AuthService implements OnDestroy {
     }
     const email = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
     if (!email) return false;
-    if (email === 'herrypotterluizfelipe95@gmail.com') return true;
 
     if (typeof window !== 'undefined') {
       const rawAllowed = (window as any).__env?.ADMIN_EMAILS;
@@ -150,6 +149,11 @@ export class AuthService implements OnDestroy {
       if (typeof envPassword === 'string' && envPassword.length > 0) {
         return envPassword;
       }
+      const hostname = String(window.location?.hostname || '').trim().toLowerCase();
+      if (!hostname || hostname === 'localhost' || hostname === '127.0.0.1') {
+        return 'admin123';
+      }
+      return '';
     }
     return 'admin123';
   }
@@ -178,7 +182,12 @@ export class AuthService implements OnDestroy {
       return false;
     }
 
-    const isValid = typeof password === 'string' && password === this.getAdminPassword();
+    const expectedPassword = this.getAdminPassword();
+    if (!expectedPassword) {
+      return false;
+    }
+
+    const isValid = typeof password === 'string' && password === expectedPassword;
     if (isValid) {
       this.failedAdminAttempts = 0;
       this.adminLockedUntilMs = 0;

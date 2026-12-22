@@ -119,6 +119,8 @@ describe('API Proxy /api/ai', () => {
     await handler(reqInvalidPayload, resPayload);
     expect(resPayload.statusCode).toBe(400);
     expect(resPayload.body?.error).toBe('Payload inválido');
+    expect(resPayload.headers['X-AI-Provider']).toBe('groq');
+    expect(resPayload.headers['X-AI-Latency-Ms']).toBeDefined();
   });
 
   describe('Chamadas upstream (Groq/Gemini), timeouts e respostas não-JSON', () => {
@@ -160,6 +162,8 @@ describe('API Proxy /api/ai', () => {
       expect(capturedSignal).toBeDefined();
       expect(res.statusCode).toBe(504);
       expect(res.headers['Cache-Control']).toBe('no-store');
+      expect(res.headers['X-AI-Provider']).toBe('groq');
+      expect(res.headers['X-AI-Latency-Ms']).toBeDefined();
     });
 
     it('converte resposta HTML/não-JSON de erro upstream em JSON estruturado', async () => {
@@ -256,6 +260,35 @@ describe('API Proxy /api/ai', () => {
 
       expect(capturedUrl).toContain('gemini-3.5-flash-lite:generateContent');
       expect(res.statusCode).toBe(200);
+    });
+
+    it('envia headers X-AI-Provider e X-AI-Latency-Ms em erros 503 (chave ausente) e 502 (falha de rede)', async () => {
+      delete process.env.GROQ_API_KEY;
+      const req503: any = {
+        method: 'POST',
+        headers: { origin: 'https://app.vercel.app' },
+        body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: { messages: [] } },
+      };
+      const res503 = createMockRes();
+      await handler(req503, res503);
+      expect(res503.statusCode).toBe(503);
+      expect(res503.headers['X-AI-Provider']).toBe('groq');
+      expect(res503.headers['X-AI-Latency-Ms']).toBeDefined();
+
+      process.env.GROQ_API_KEY = 'gsk_test_server_key_1234567890';
+      globalThis.fetch = vi.fn(async () => {
+        throw new Error('ECONNREFUSED');
+      }) as any;
+      const req502: any = {
+        method: 'POST',
+        headers: { origin: 'https://app.vercel.app' },
+        body: { provider: 'groq', model: 'llama-3.3-70b-versatile', payload: { messages: [] } },
+      };
+      const res502 = createMockRes();
+      await handler(req502, res502);
+      expect(res502.statusCode).toBe(502);
+      expect(res502.headers['X-AI-Provider']).toBe('groq');
+      expect(res502.headers['X-AI-Latency-Ms']).toBeDefined();
     });
   });
 

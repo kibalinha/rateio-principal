@@ -389,6 +389,10 @@ export class BillCalculatorFacade {
     });
 
     this.ocrPhotoFacade.subscribeToRealtimePhotos();
+    this.governanceFacade.startRealtimeSync(() => ({
+      utilityType: this.utilityType(),
+      month: this.selectedMonth()
+    }));
   }
 
   private clearAutoSaveTimer() { if (this.autoSaveTimer) { clearTimeout(this.autoSaveTimer); this.autoSaveTimer = null; } }
@@ -396,7 +400,7 @@ export class BillCalculatorFacade {
     this.clearAutoSaveTimer();
     this.autoSaveTimer = setTimeout(() => { this.autoSaveTimer = null; if (!this.isProgrammaticLoading) this.internalSave(); }, delayMs);
   }
-  destroy() { this.clearAutoSaveTimer(); this.ocrPhotoFacade.destroy(); }
+  destroy() { this.clearAutoSaveTimer(); this.ocrPhotoFacade.destroy(); this.governanceFacade.stopRealtimeSync(); }
   isMobile(): boolean { return typeof window !== 'undefined' ? window.innerWidth < 1280 : false; }
   toggleConfigVisibility() { this.isConfigOpen.update(v => !v); }
 

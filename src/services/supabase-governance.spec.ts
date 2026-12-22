@@ -605,4 +605,108 @@ describe('Supabase multi-user governance persistence', () => {
       expect(svc.getThreshold('agua')).toBe(18);
     });
   });
+
+  describe('Wave 6A hardening, Realtime, approval_reset & strict RLS', () => {
+    it('syncSystemAiKeys is a safe deprecated no-op returning false without writing to public.bills', async () => {
+      const fromSpy = vi.fn();
+      const svc = createSupabaseServiceStub({ from: fromSpy });
+
+      expect(await svc.syncSystemAiKeys('gsk_secret', 'AIza_secret')).toBe(false);
+      expect(fromSpy).not.toHaveBeenCalled();
+    });
+
+    it('subscribeToGovernanceChanges subscribes to all 3 governance tables, forwards table name, unsubscribes cleanly, and handles failures safely', () => {
+      const handlers = new Map<string, (payload: { eventType?: string }) => void>();
+      const removeChannel = vi.fn();
+      const subscribe = vi.fn().mockReturnThis();
+      const channelObj = {
+        on: vi.fn((_type: string, filter: { table: string }, cb: (payload: { eventType?: string }) => void) => {
+          handlers.set(filter.table, cb);
+          return channelObj;
+        }),
+        subscribe
+      };
+      const channel = vi.fn().mockReturnValue(channelObj);
+
+      const svc = createSupabaseServiceStub({ channel, removeChannel, from: vi.fn() });
+      const received: string[] = [];
+      const unsubscribe = svc.subscribeToGovernanceChanges(table => received.push(table));
+
+      expect(channel).toHaveBeenCalledTimes(1);
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      expect(Array.from(handlers.keys())).toEqual([
+        'rateio_audit_logs',
+        'rateio_closing_approvals',
+        'rateio_variation_configs'
+      ]);
+
+      handlers.get('rateio_audit_logs')?.({ eventType: 'INSERT' });
+      handlers.get('rateio_closing_approvals')?.({ eventType: 'UPDATE' });
+      handlers.get('rateio_variation_configs')?.({ eventType: 'UPDATE' });
+      expect(received).toEqual([
+        'rateio_audit_logs',
+        'rateio_closing_approvals',
+        'rateio_variation_configs'
+      ]);
+
+      unsubscribe();
+      expect(removeChannel).toHaveBeenCalledWith(channelObj);
+
+      // Safe fallback when client.channel throws
+      const brokenSvc = createSupabaseServiceStub({
+        channel: () => {
+          throw new Error('Realtime disabled');
+        },
+        removeChannel: vi.fn(),
+        from: vi.fn()
+      });
+      const noopUnsub = brokenSvc.subscribeToGovernanceChanges(() => {});
+      expect(() => noopUnsub()).not.toThrow();
+    });
+
+    it('supports approval_reset action in AuditLogService', () => {
+      const svc = new AuditLogService();
+      const entry = svc.record({
+        actor: 'admin@shopping.com',
+        action: 'approval_reset',
+        utilityType: 'agua',
+        month: '2026-12',
+        field: 'closingApproval.stage',
+        previousValue: 'manager_approved',
+        newValue: 'pending',
+        reason: 'Reabertura para correção de leitura'
+      });
+
+      expect(entry.action).toBe('approval_reset');
+      expect(svc.getByMonth('agua', '2026-12').some(e => e.id === entry.id && e.action === 'approval_reset')).toBe(true);
+    });
+
+    it('defines optional idempotent strict auth RLS migration keeping rateio_audit_logs append-only', () => {
+      const sqlPath = resolve(process.cwd(), 'supabase/migrations/20261222_governance_rls_strict_auth.sql');
+      const sql = readFileSync(sqlPath, 'utf8');
+
+      for (const table of [
+        'public.rateio_audit_logs',
+        'public.rateio_closing_approvals',
+        'public.rateio_variation_configs'
+      ]) {
+        expect(sql).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
+      }
+
+      expect(sql).toContain('DROP POLICY IF EXISTS "Public access for rateio_audit_logs" ON public.rateio_audit_logs;');
+      expect(sql).toContain('DROP POLICY IF EXISTS "Public select for rateio_audit_logs" ON public.rateio_audit_logs;');
+      expect(sql).toContain('DROP POLICY IF EXISTS "Public insert for rateio_audit_logs" ON public.rateio_audit_logs;');
+      expect(sql).toContain('DROP POLICY IF EXISTS "Public access for rateio_closing_approvals" ON public.rateio_closing_approvals;');
+      expect(sql).toContain('DROP POLICY IF EXISTS "Public access for rateio_variation_configs" ON public.rateio_variation_configs;');
+
+      expect(sql).toContain('TO authenticated');
+      expect(sql).toContain('auth.uid() IS NOT NULL');
+      expect(sql).toMatch(/ON public\.rateio_audit_logs\s+FOR SELECT\s+TO authenticated\s+USING \(auth\.uid\(\) IS NOT NULL\);/);
+      expect(sql).toMatch(/ON public\.rateio_audit_logs\s+FOR INSERT\s+TO authenticated\s+WITH CHECK \(auth\.uid\(\) IS NOT NULL\);/);
+      expect(sql).not.toMatch(/ON public\.rateio_audit_logs\s+FOR (ALL|UPDATE|DELETE)/);
+      expect(sql).not.toMatch(/CREATE POLICY[^;]*ON public\.rateio_audit_logs[^;]*FOR (ALL|UPDATE|DELETE)/);
+      expect(sql).toMatch(/ON public\.rateio_closing_approvals\s+FOR ALL\s+TO authenticated\s+USING \(auth\.uid\(\) IS NOT NULL\)\s+WITH CHECK \(auth\.uid\(\) IS NOT NULL\);/);
+      expect(sql).toMatch(/ON public\.rateio_variation_configs\s+FOR ALL\s+TO authenticated\s+USING \(auth\.uid\(\) IS NOT NULL\)\s+WITH CHECK \(auth\.uid\(\) IS NOT NULL\);/);
+    });
+  });
 });
