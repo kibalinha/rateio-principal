@@ -35,7 +35,8 @@ Thumbs.db
 *.sw?
 
 # Agent Customizations & Skills (Local)
-.agents/
+.agents/*
+!.agents/environment.json
 
 # Test outputs (Playwright)
 test-results/
