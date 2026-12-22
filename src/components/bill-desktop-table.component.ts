@@ -13,6 +13,10 @@ import {
   ReadingFieldChangeEvent,
   ReadingPasteEvent
 } from './bill-subcomponents.types';
+import {
+  DEFAULT_HIGH_VARIATION_THRESHOLD_PCT,
+  isBillRowHighVariation
+} from '../services/bill-table.helpers';
 
 @Component({
   selector: 'app-bill-desktop-table',
@@ -358,7 +362,7 @@ import {
                       <td class="p-3 text-right font-mono text-[10px] border-r border-slate-100 dark:border-slate-800">
                         @if (item.variation !== 0) {
                           <span class="inline-flex items-center px-1.5 py-0.5 rounded-md font-bold tabular-nums shadow-2xs" 
-                                [class]="item.variation > 30 || item.variation < -30 ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
+                                [class]="isHighVar(item) ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
                             {{ item.variation > 0 ? '+' : '' }}{{ item.variation | number:'1.1-1' }}%
                           </span>
                         } @else {
@@ -564,6 +568,9 @@ export class BillDesktopTableComponent {
   @Input({ required: true }) isReadingOcr: string | null = null;
   @Input({ required: true }) meterPhotos: Record<string, MeterPhotoRecord> = {};
 
+  @Input() highVariationThresholdPct = DEFAULT_HIGH_VARIATION_THRESHOLD_PCT;
+  @Input() highVariationMinCostImpact = 0;
+
   @Output() toggleSort = new EventEmitter<string>();
   @Output() readingChange = new EventEmitter<ReadingFieldChangeEvent>();
   @Output() readingBlur = new EventEmitter<string>();
@@ -580,4 +587,11 @@ export class BillDesktopTableComponent {
   @Output() deletePhoto = new EventEmitter<PhotoDeleteEvent>();
   @Output() photoCaptured = new EventEmitter<PhotoCaptureEvent>();
   @Output() resetStatusFilter = new EventEmitter<void>();
+
+  isHighVar(item: BillTableRow): boolean {
+    return isBillRowHighVariation(item, {
+      thresholdPct: this.highVariationThresholdPct,
+      minCostImpact: this.highVariationMinCostImpact
+    });
+  }
 }

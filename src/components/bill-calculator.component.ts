@@ -25,6 +25,7 @@ import { BillTopBarComponent } from './bill-top-bar.component';
 import { BillUtilityConfigComponent } from './bill-utility-config.component';
 import { BillFieldControlsComponent } from './bill-field-controls.component';
 import { BillNoteModalComponent } from './bill-note-modal.component';
+import { AiPreAuditModalComponent } from './ai-pre-audit-modal.component';
 
 export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent };
 
@@ -43,6 +44,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
     QuickJustifyModalComponent,
     PrevMonthAuditModalComponent,
     ClosingChecklistModalComponent,
+    AiPreAuditModalComponent,
     AiKeyConfigModalComponent,
     BatchOcrModalComponent,
     BillDesktopTableComponent,
@@ -158,6 +160,9 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
               [prevMonthAudit]="facade.prevMonthAudit()"
               [statusFilter]="facade.statusFilter()"
               [audienceFilter]="facade.audienceFilter()"
+              [highVariationThresholdPct]="facade.highVariationThresholdPct()"
+              [highVariationMinCostImpact]="facade.highVariationMinCostImpact()"
+              [highVariationOnlyUnjustified]="facade.highVariationOnlyUnjustified()"
               [mobileViewMode]="facade.mobileViewMode()"
               [searchQuery]="facade.searchQuery()"
               [sortBy]="facade.sortBy()"
@@ -177,6 +182,9 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
               (togglePrevMissingFilter)="facade.togglePrevMissingFilter()"
               (statusFilterChange)="facade.statusFilter.set($event)"
               (audienceFilterChange)="facade.audienceFilter.set($event)"
+              (highVariationMinCostImpactChange)="facade.highVariationMinCostImpact.set($event)"
+              (highVariationOnlyUnjustifiedChange)="facade.highVariationOnlyUnjustified.set($event)"
+              (openAiPreAudit)="facade.openAiPreAudit()"
               (openPrevMonthAudit)="facade.showPrevMonthAuditModal.set(true)"
               (mobileViewModeChange)="facade.mobileViewMode.set($event)"
               (searchQueryChange)="facade.searchQuery.set($event)"
@@ -204,6 +212,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
                 [totalDistributedCost]="facade.totalDistributedCost()"
                 [isReadingOcr]="facade.isReadingOcr()"
                 [meterPhotos]="facade.meterPhotos()"
+                [highVariationThresholdPct]="facade.highVariationThresholdPct()"
+                [highVariationMinCostImpact]="facade.highVariationMinCostImpact()"
                 (toggleSort)="facade.toggleSort($event)"
                 (readingChange)="facade.updateDetailedReading($event.storeId, $event.field, $event.value)"
                 (readingBlur)="facade.onReadingBlur($event)"
@@ -243,6 +253,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
                   [ocrFeedback]="facade.ocrFeedback()"
                   [ocrPending]="facade.ocrPending()"
                   [meterPhotos]="facade.meterPhotos()"
+                  [highVariationThresholdPct]="facade.highVariationThresholdPct()"
+                  [highVariationMinCostImpact]="facade.highVariationMinCostImpact()"
                   (toggleExcludeFromBill)="facade.toggleExcludeFromBill($event)"
                   (readingChange)="facade.updateDetailedReading($event.storeId, $event.field, $event.value)"
                   (readingBlur)="facade.onReadingBlur($event)"
@@ -439,6 +451,17 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (exportZip)="facade.exportPackageZip()"
         (freezeMonth)="facade.freezeMonthWithChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"
+      />
+
+      <app-ai-pre-audit-modal
+        [isOpen]="facade.showAiPreAuditModal()"
+        [isLoading]="facade.isRunningAiPreAudit()"
+        [thresholdPct]="facade.highVariationThresholdPct()"
+        [canEdit]="facade.canEdit()"
+        [result]="facade.aiPreAuditResult()"
+        (close)="facade.closeAiPreAudit()"
+        (rerun)="facade.runAiPreAudit()"
+        (justifyStore)="facade.justifyStoreFromAiPreAudit($event)"
       />
 
       <!-- Mobile Floating Quick Route Bar -->

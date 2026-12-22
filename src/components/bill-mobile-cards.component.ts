@@ -14,6 +14,10 @@ import {
   QuickTagEvent,
   ReadingFieldChangeEvent
 } from './bill-subcomponents.types';
+import {
+  DEFAULT_HIGH_VARIATION_THRESHOLD_PCT,
+  isBillRowHighVariation
+} from '../services/bill-table.helpers';
 
 @Component({
   selector: 'app-bill-mobile-cards',
@@ -333,6 +337,12 @@ import {
                              <div>
                                 <span class="text-[10px] text-slate-400 block">Consumo</span>
                                 <strong class="font-mono text-slate-900 dark:text-white">{{ item.consumption | number:'1.0-2' }} {{ unit }}</strong>
+                                @if (item.variation !== 0) {
+                                  <span class="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded font-mono text-[10px] font-bold tabular-nums"
+                                        [class]="isHighVar(item) ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
+                                    {{ item.variation > 0 ? '+' : '' }}{{ item.variation | number:'1.1-1' }}%
+                                  </span>
+                                }
                                 @if (item.isGasDistributed) {
                                   <span class="text-[9px] text-red-600 dark:text-red-400 block font-sans">campo: {{ item.rawConsumption | number:'1.0-1' }}</span>
                                 }
@@ -521,6 +531,9 @@ export class BillMobileCardsComponent {
   @Input({ required: true }) ocrPending: Record<string, OcrPendingConfirmation> = {};
   @Input({ required: true }) meterPhotos: Record<string, MeterPhotoRecord> = {};
 
+  @Input() highVariationThresholdPct = DEFAULT_HIGH_VARIATION_THRESHOLD_PCT;
+  @Input() highVariationMinCostImpact = 0;
+
   @Output() toggleExcludeFromBill = new EventEmitter<string>();
   @Output() readingChange = new EventEmitter<ReadingFieldChangeEvent>();
   @Output() readingBlur = new EventEmitter<string>();
@@ -540,4 +553,11 @@ export class BillMobileCardsComponent {
   @Output() deletePhoto = new EventEmitter<PhotoDeleteEvent>();
   @Output() resetStatusFilter = new EventEmitter<void>();
   @Output() resetFilters = new EventEmitter<void>();
+
+  isHighVar(item: BillTableRow): boolean {
+    return isBillRowHighVariation(item, {
+      thresholdPct: this.highVariationThresholdPct,
+      minCostImpact: this.highVariationMinCostImpact
+    });
+  }
 }

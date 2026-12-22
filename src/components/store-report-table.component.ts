@@ -1,6 +1,7 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { CommonModule, CurrencyPipe, DecimalPipe } from '@angular/common';
 import { MeterPhotoRecord, MonthlyChartItem } from '../models';
+import { isHighVariation } from '../services/bill-table.helpers';
 
 @Component({
   selector: 'app-store-report-table',
@@ -84,13 +85,9 @@ import { MeterPhotoRecord, MonthlyChartItem } from '../models';
                   <td class="p-3.5 text-center whitespace-nowrap font-mono text-xs">
                     @if (item.momDiffPct !== null) {
                       <span class="px-2 py-0.5 rounded font-bold"
-                        [class]="item.momDiffPct >= 40 
-                          ? 'bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300' 
-                          : item.momDiffPct >= 20 
-                            ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300' 
-                            : item.momDiffPct <= -30 
-                              ? 'bg-sky-100 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300' 
-                              : 'text-slate-600 dark:text-slate-300'">
+                        [class]="isHighVar(item.momDiffPct)
+                          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60'
+                          : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
                         {{ item.momDiffPct > 0 ? '+' : '' }}{{ item.momDiffPct | number:'1.1-1' }}%
                       </span>
                     } @else {
@@ -171,4 +168,8 @@ export class StoreReportTableComponent {
   @Input({ required: true }) utilityColorBg!: string;
 
   @Output() openPhoto = new EventEmitter<MeterPhotoRecord>();
+
+  isHighVar(variation: number): boolean {
+    return isHighVariation(variation);
+  }
 }

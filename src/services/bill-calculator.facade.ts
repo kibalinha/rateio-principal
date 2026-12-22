@@ -6,6 +6,7 @@ import { IndexedDbService } from './indexed-db.service';
 import { ApportionmentEngineService, parsePtBrNumber, formatPtBrInput, roundCurrency } from './apportionment-engine.service';
 import { BillOcrPhotoFacade } from './bill-ocr-photo.facade';
 import { BillExportFacade, BillExportSnapshot, StoreVoucherContext } from './bill-export.facade';
+import { AiPreAuditResult, AiPreAuditService } from './ai-pre-audit.service';
 import {
   computeHistoricalStats,
   computeZeroConsumptionLearning,
@@ -21,10 +22,12 @@ import {
   computePrevMonthAudit,
   createDefaultCostItems,
   createDefaultReading,
+  DEFAULT_HIGH_VARIATION_THRESHOLD_PCT,
   filterAndSortBillRows,
   getPreviousMonthString,
   isBillRowCompleted,
-  isHighVariation,
+  isBillRowHighVariation,
+  isBillRowUnjustified,
   resolvePreviousReading,
   sanitizeReadingFieldValue
 } from './bill-table.helpers';
@@ -64,6 +67,7 @@ export class BillCalculatorFacade {
   readonly apportionmentEngine = inject(ApportionmentEngineService);
   readonly ocrPhotoFacade = inject(BillOcrPhotoFacade);
   readonly billExportFacade = inject(BillExportFacade);
+  readonly aiPreAuditService = inject(AiPreAuditService);
 
   // Core Selection State
   readonly utilityType = signal<UtilityType>('luz');
@@ -99,6 +103,9 @@ export class BillCalculatorFacade {
   readonly searchQuery = signal<string>('');
   readonly statusFilter = signal<BillStatusFilter>('all');
   readonly audienceFilter = signal<'all' | 'only_tech' | 'hidden_tech'>('all');
+  readonly highVariationThresholdPct = signal<number>(DEFAULT_HIGH_VARIATION_THRESHOLD_PCT);
+  readonly highVariationMinCostImpact = signal<number>(0);
+  readonly highVariationOnlyUnjustified = signal<boolean>(false);
   readonly sortBy = signal<string>('route');
   readonly sortDirection = signal<'asc' | 'desc'>('asc');
   readonly mobileViewMode = signal<'cards' | 'step'>('cards');
@@ -110,6 +117,11 @@ export class BillCalculatorFacade {
   readonly showPrevMonthAuditModal = signal<boolean>(false);
   readonly showQuickJustifyModal = signal<boolean>(false);
   readonly activeJustifyStore = signal<BillTableRow | null>(null);
+
+  // AI Pre-Audit State (Var. > ±30%)
+  readonly showAiPreAuditModal = signal<boolean>(false);
+  readonly isRunningAiPreAudit = signal<boolean>(false);
+  readonly aiPreAuditResult = signal<AiPreAuditResult | null>(null);
 
   // Meter Photo Evidence (delegado ao BillOcrPhotoFacade)
   readonly meterPhotos = this.ocrPhotoFacade.meterPhotos;
@@ -376,9 +388,16 @@ export class BillCalculatorFacade {
     const completed = list.filter(item => isBillRowCompleted(item)).length;
     const pending = total - completed;
     const alerts = list.filter(item => item.hasSuspiciousAlert).length;
-    const highVariation = list.filter(item => isHighVariation(item.variation)).length;
+    const highVarMatching = list.filter(item =>
+      isBillRowHighVariation(item, {
+        thresholdPct: this.highVariationThresholdPct(),
+        minCostImpact: this.highVariationMinCostImpact()
+      })
+    );
+    const highVariationUnjustified = highVarMatching.filter(item => isBillRowUnjustified(item)).length;
+    const highVariation = this.highVariationOnlyUnjustified() ? highVariationUnjustified : highVarMatching.length;
     const progressPct = total > 0 ? Math.round((completed / total) * 100) : 0;
-    return { total, completed, pending, alerts, highVariation, progressPct };
+    return { total, completed, pending, alerts, highVariation, highVariationUnjustified, progressPct };
   });
 
   readonly prevMonthAudit = computed(() => computePrevMonthAudit(this.fieldTableData()));
@@ -434,7 +453,23 @@ export class BillCalculatorFacade {
       statusFilter: this.statusFilter(),
       searchQuery: this.searchQuery(),
       sortBy: this.sortBy(),
-      sortDirection: this.sortDirection()
+      sortDirection: this.sortDirection(),
+      highVariationThresholdPct: this.highVariationThresholdPct(),
+      highVariationMinCostImpact: this.highVariationMinCostImpact(),
+      highVariationOnlyUnjustified: this.highVariationOnlyUnjustified()
+    })
+  );
+
+  readonly highVariationRows = computed(() =>
+    filterAndSortBillRows({
+      rows: this.fieldTableData(),
+      statusFilter: 'high_variation',
+      searchQuery: '',
+      sortBy: 'variation',
+      sortDirection: 'desc',
+      highVariationThresholdPct: this.highVariationThresholdPct(),
+      highVariationMinCostImpact: this.highVariationMinCostImpact(),
+      highVariationOnlyUnjustified: this.highVariationOnlyUnjustified()
     })
   );
 
@@ -1662,5 +1697,37 @@ export class BillCalculatorFacade {
 
   downloadActivePhoto() {
     this.ocrPhotoFacade.downloadActivePhoto();
+  }
+
+  openAiPreAudit() {
+    this.showAiPreAuditModal.set(true);
+    void this.runAiPreAudit();
+  }
+
+  async runAiPreAudit() {
+    this.isRunningAiPreAudit.set(true);
+    try {
+      const result = await this.aiPreAuditService.auditHighVariationStores({
+        utilityType: this.utilityType(),
+        month: this.selectedMonth(),
+        thresholdPct: this.highVariationThresholdPct(),
+        minCostImpact: this.highVariationMinCostImpact(),
+        rows: this.highVariationRows()
+      });
+      this.aiPreAuditResult.set(result);
+    } finally {
+      this.isRunningAiPreAudit.set(false);
+    }
+  }
+
+  closeAiPreAudit() {
+    this.showAiPreAuditModal.set(false);
+  }
+
+  justifyStoreFromAiPreAudit(storeId: string) {
+    const row = this.fieldTableData().find(r => r.storeId === storeId);
+    if (!row) return;
+    this.showAiPreAuditModal.set(false);
+    this.openQuickJustifyModal(row);
   }
 }

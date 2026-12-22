@@ -429,8 +429,50 @@ export function isBillRowCompleted(item: Pick<BillTableRow, 'isRead' | 'isJustif
   return item.isRead || item.isJustified || item.virtual !== undefined;
 }
 
-export function isHighVariation(variation: number): boolean {
-  return variation > 30 || variation < -30;
+export const DEFAULT_HIGH_VARIATION_THRESHOLD_PCT = 30;
+
+export interface HighVariationOptions {
+  /** Limite percentual (padrão: 30 -> fora de -30%..+30%) */
+  thresholdPct?: number;
+  /** Piso mínimo de impacto financeiro em R$ (|cost - prevCost| >= minCostImpact). Padrão: 0 */
+  minCostImpact?: number;
+  /** Custo atual da loja em R$ (usado quando minCostImpact > 0) */
+  cost?: number;
+  /** Custo do mês anterior em R$ (usado quando minCostImpact > 0) */
+  prevCost?: number;
+}
+
+export function isHighVariation(variation: number, options?: HighVariationOptions): boolean {
+  const threshold = options?.thresholdPct ?? DEFAULT_HIGH_VARIATION_THRESHOLD_PCT;
+  if (!Number.isFinite(variation)) return false;
+  if (variation <= threshold && variation >= -threshold) return false;
+
+  const minCostImpact = options?.minCostImpact ?? 0;
+  if (minCostImpact > 0) {
+    const cost = Number.isFinite(options?.cost) ? Number(options?.cost) : 0;
+    const prevCost = Number.isFinite(options?.prevCost) ? Number(options?.prevCost) : 0;
+    return Math.abs(cost - prevCost) >= minCostImpact;
+  }
+
+  return true;
+}
+
+export function isBillRowUnjustified(
+  item: Pick<BillTableRow, 'isJustified' | 'note' | 'anomalyConfirmed'>
+): boolean {
+  return !item.isJustified && !item.anomalyConfirmed && !(item.note && item.note.trim().length > 0);
+}
+
+export function isBillRowHighVariation(
+  item: Pick<BillTableRow, 'variation' | 'cost' | 'prevCost'>,
+  options?: { thresholdPct?: number; minCostImpact?: number }
+): boolean {
+  return isHighVariation(item.variation, {
+    thresholdPct: options?.thresholdPct,
+    minCostImpact: options?.minCostImpact,
+    cost: item.cost,
+    prevCost: item.prevCost
+  });
 }
 
 export function computeGasDistributionStats(params: {
@@ -619,6 +661,9 @@ export function filterAndSortBillRows(params: {
   searchQuery: string;
   sortBy: string;
   sortDirection: 'asc' | 'desc';
+  highVariationThresholdPct?: number;
+  highVariationMinCostImpact?: number;
+  highVariationOnlyUnjustified?: boolean;
 }): BillTableRow[] {
   let list = params.rows;
   const filter = params.statusFilter;
@@ -637,7 +682,15 @@ export function filterAndSortBillRows(params: {
   } else if (filter === 'only_tech') {
     list = list.filter(item => !item.hiddenFromTech);
   } else if (filter === 'high_variation') {
-    list = list.filter(item => isHighVariation(item.variation));
+    list = list.filter(item =>
+      isBillRowHighVariation(item, {
+        thresholdPct: params.highVariationThresholdPct,
+        minCostImpact: params.highVariationMinCostImpact
+      })
+    );
+    if (params.highVariationOnlyUnjustified) {
+      list = list.filter(item => isBillRowUnjustified(item));
+    }
   } else if (filter === 'prev_missing') {
     list = list.filter(
       item =>

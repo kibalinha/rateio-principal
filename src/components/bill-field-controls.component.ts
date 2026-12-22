@@ -14,6 +14,7 @@ export interface FieldStatsSummary {
   pending: number;
   alerts: number;
   highVariation?: number;
+  highVariationUnjustified?: number;
   progressPct: number;
 }
 
@@ -449,6 +450,46 @@ export interface FieldStatsSummary {
               </button>
             }
           </div>
+
+          @if (statusFilter === 'high_variation') {
+            <div class="w-full mt-2 p-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button"
+                  (click)="highVariationOnlyUnjustifiedChange.emit(!highVariationOnlyUnjustified)"
+                  [class]="highVariationOnlyUnjustified ? 'bg-rose-600 text-white font-bold shadow-xs' : 'bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100/70'"
+                  class="px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5"
+                  title="Exibir apenas lojas com variação acima do limite que ainda não possuem justificativa ou observação">
+                  <span>{{ highVariationOnlyUnjustified ? '✓' : '○' }}</span>
+                  <span>Sem justificativa</span>
+                  <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
+                        [class]="highVariationOnlyUnjustified ? 'bg-rose-700 text-white' : 'bg-rose-100 dark:bg-rose-900 text-rose-800 dark:text-rose-200'">
+                    {{ fieldStats.highVariationUnjustified ?? 0 }}
+                  </span>
+                </button>
+
+                <div class="flex items-center gap-1 flex-wrap">
+                  <span class="text-[11px] font-semibold text-rose-900/80 dark:text-rose-200/80 mr-0.5">Piso em R$:</span>
+                  @for (floor of costImpactOptions; track floor) {
+                    <button type="button"
+                      (click)="highVariationMinCostImpactChange.emit(floor)"
+                      [class]="highVariationMinCostImpact === floor ? 'bg-rose-600 text-white font-bold shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-rose-200/80 dark:border-rose-800/60 hover:bg-rose-100/60'"
+                      class="px-2 py-1 rounded-lg font-mono text-[11px] transition-all cursor-pointer">
+                      {{ floor === 0 ? 'R$ 0' : 'R$ ' + floor }}
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <button type="button"
+                (click)="openAiPreAudit.emit()"
+                [disabled]="(fieldStats.highVariation ?? 0) === 0"
+                class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                title="Executar pré-auditoria com IA nas lojas filtradas com variação acima de ±{{ highVariationThresholdPct }}%">
+                <span>🤖</span>
+                <span>Auditar com IA</span>
+              </button>
+            </div>
+          }
         </div>
       </div>
     </div>
@@ -521,9 +562,14 @@ export class BillFieldControlsComponent {
   @Input({ required: true }) sortBy = 'route';
   @Input({ required: true }) sortDirection: 'asc' | 'desc' = 'asc';
   @Input({ required: true }) hiddenFromTechCount = 0;
+  @Input() highVariationThresholdPct = 30;
+  @Input() highVariationMinCostImpact = 0;
+  @Input() highVariationOnlyUnjustified = false;
   @Input() visibleToTechCount = 0;
   @Input() currentStepRouteOrder: number | undefined;
   @Input({ required: true }) stepIndex = 0;
+
+  readonly costImpactOptions = [0, 50, 100, 200];
 
   @Output() exportExcel = new EventEmitter<void>();
   @Output() exportZip = new EventEmitter<void>();
@@ -536,6 +582,9 @@ export class BillFieldControlsComponent {
   @Output() togglePrevMissingFilter = new EventEmitter<void>();
   @Output() statusFilterChange = new EventEmitter<BillStatusFilter>();
   @Output() audienceFilterChange = new EventEmitter<'all' | 'only_tech' | 'hidden_tech'>();
+  @Output() highVariationMinCostImpactChange = new EventEmitter<number>();
+  @Output() highVariationOnlyUnjustifiedChange = new EventEmitter<boolean>();
+  @Output() openAiPreAudit = new EventEmitter<void>();
   @Output() openPrevMonthAudit = new EventEmitter<void>();
   @Output() mobileViewModeChange = new EventEmitter<'cards' | 'step'>();
   @Output() searchQueryChange = new EventEmitter<string>();
