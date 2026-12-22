@@ -470,3 +470,67 @@ export function evaluateReadingAnomaly(input: ReadingAnomalyInput): ReadingAnoma
     validationAlert
   };
 }
+
+export interface DecimalTypoSuggestion {
+  factor: 'divide_10' | 'multiply_10';
+  suggestedReading: number;
+  suggestedConsumption: number;
+  reason: string;
+}
+
+/**
+ * Detecta provável erro de casa decimal / dígito extra (ex.: 15100 em vez de 1510, ou 151 em vez de 1510)
+ * comparando o consumo resultante com a leitura anterior e o consumo histórico médio.
+ */
+export function detectDecimalTypoSuggestion(params: {
+  currentReading: number;
+  prevReading: number;
+  avgConsumption: number;
+  constant?: number;
+}): DecimalTypoSuggestion | null {
+  const { currentReading, prevReading, avgConsumption } = params;
+  const constant = Number.isFinite(params.constant) && Number(params.constant) > 0 ? Number(params.constant) : 1;
+  if (!Number.isFinite(currentReading) || !Number.isFinite(prevReading) || currentReading <= 0 || prevReading <= 0) {
+    return null;
+  }
+  if (!Number.isFinite(avgConsumption) || avgConsumption <= 0) {
+    return null;
+  }
+
+  const currentConsumption = (currentReading - prevReading) * constant;
+  const minRatio = 0.25;
+  const maxRatio = 2.5;
+
+  // Caso 1: Dígito extra (10x maior)
+  const div10 = currentReading / 10;
+  if (div10 >= prevReading && currentConsumption > avgConsumption * 4) {
+    const div10Cons = (div10 - prevReading) * constant;
+    const ratio = div10Cons / avgConsumption;
+    if (ratio >= minRatio && ratio <= maxRatio) {
+      return {
+        factor: 'divide_10',
+        suggestedReading: Number(div10.toFixed(2)),
+        suggestedConsumption: Number(div10Cons.toFixed(2)),
+        reason: `Leitura parece 10x maior que o padrão. Dividir por 10 aproxima o consumo da média (${avgConsumption.toFixed(1)}).`
+      };
+    }
+  }
+
+  // Caso 2: Dígito faltando (10x menor)
+  const mul10 = currentReading * 10;
+  if (currentReading < prevReading && mul10 >= prevReading) {
+    const mul10Cons = (mul10 - prevReading) * constant;
+    const ratio = mul10Cons / avgConsumption;
+    if (ratio >= minRatio && ratio <= maxRatio) {
+      return {
+        factor: 'multiply_10',
+        suggestedReading: Number(mul10.toFixed(2)),
+        suggestedConsumption: Number(mul10Cons.toFixed(2)),
+        reason: `Leitura parece estar com 1 dígito a menos. Multiplicar por 10 aproxima o consumo da média (${avgConsumption.toFixed(1)}).`
+      };
+    }
+  }
+
+  return null;
+}
+

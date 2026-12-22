@@ -258,6 +258,45 @@ export function parseAiPreAuditJson(
   }
 }
 
+export function buildCompactPreAuditPayloadRows(rows: BillTableRow[]) {
+  // Minimização de dados: envia apenas storeId e LUC (sem nome fantasia/contrato para a IA externa).
+  return rows.slice(0, 40).map(r => ({
+    storeId: r.storeId,
+    luc: r.luc,
+    prevReading: r.prevReading,
+    currentReading: r.currentReading,
+    prevConsumption: Number((r.prevConsumption || 0).toFixed(2)),
+    consumption: Number((r.consumption || 0).toFixed(2)),
+    variationPct: Number((r.variation || 0).toFixed(1)),
+    prevCost: Number((r.prevCost || 0).toFixed(2)),
+    cost: Number((r.cost || 0).toFixed(2)),
+    costDiff: Number(((r.cost || 0) - (r.prevCost || 0)).toFixed(2)),
+    hasPhoto: r.hasPhoto,
+    isJustified: r.isJustified || r.anomalyConfirmed,
+    note: r.note || '',
+    isRollover: r.isRollover,
+    isHugeTypoJump: r.isHugeTypoJump,
+    isNegative: r.isNegative
+  }));
+}
+
+export function buildJustificationDraft(
+  row: BillTableRow,
+  utilityType: UtilityType,
+  month?: string
+): string {
+  const unitLabel = utilityType === 'luz' ? 'kWh' : 'm³';
+  const utilityLabel = utilityType === 'luz' ? 'energia elétrica' : utilityType === 'agua' ? 'água' : 'gás';
+  const diff = (row.cost || 0) - (row.prevCost || 0);
+  const diffSign = diff >= 0 ? '+' : '-';
+  const varSign = row.variation >= 0 ? '+' : '';
+  const period = month ? ` (${month})` : '';
+  const photoText = row.hasPhoto ? 'com foto de evidência registrada' : 'sem foto registrada até o momento';
+  const absDiff = Math.abs(diff).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  return `Referente ao rateio de ${utilityLabel}${period}, a unidade ${row.luc} (${row.storeName}) apresentou leitura anterior ${row.prevReading} e atual ${row.currentReading}, resultando em consumo de ${(row.consumption || 0).toFixed(2)} ${unitLabel} (${varSign}${row.variation.toFixed(1)}% vs. mês anterior; impacto de ${diffSign}${absDiff}), ${photoText}.`;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -278,25 +317,7 @@ export class AiPreAuditService {
       return buildLocalPreAuditFallback(payload);
     }
 
-    const compactRows = payload.rows.slice(0, 40).map(r => ({
-      storeId: r.storeId,
-      luc: r.luc,
-      storeName: r.storeName,
-      prevReading: r.prevReading,
-      currentReading: r.currentReading,
-      prevConsumption: Number((r.prevConsumption || 0).toFixed(2)),
-      consumption: Number((r.consumption || 0).toFixed(2)),
-      variationPct: Number((r.variation || 0).toFixed(1)),
-      prevCost: Number((r.prevCost || 0).toFixed(2)),
-      cost: Number((r.cost || 0).toFixed(2)),
-      costDiff: Number(((r.cost || 0) - (r.prevCost || 0)).toFixed(2)),
-      hasPhoto: r.hasPhoto,
-      isJustified: r.isJustified || r.anomalyConfirmed,
-      note: r.note || '',
-      isRollover: r.isRollover,
-      isHugeTypoJump: r.isHugeTypoJump,
-      isNegative: r.isNegative
-    }));
+    const compactRows = buildCompactPreAuditPayloadRows(payload.rows);
 
     const prompt = [
       'Você é um auditor sênior de rateio de despesas de shopping center.',

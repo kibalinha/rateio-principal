@@ -399,8 +399,8 @@ export interface FieldStatsSummary {
                 (click)="statusFilterChange.emit(statusFilter === 'high_variation' ? 'all' : 'high_variation')"
                 [class]="statusFilter === 'high_variation' ? 'bg-rose-600 text-white font-extrabold shadow-xs ring-2 ring-rose-400/50' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800'"
                 class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer font-medium flex items-center gap-1.5"
-                title="Exibir apenas lojas com variação acima de +30% ou abaixo de -30%">
-                <span>📊 Var. &gt; ±30%</span>
+                [title]="'Exibir apenas lojas com variação acima de +' + highVariationThresholdPct + '% ou abaixo de -' + highVariationThresholdPct + '%'">
+                <span>📊 Var. &gt; ±{{ highVariationThresholdPct }}%</span>
                 <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
                       [class]="statusFilter === 'high_variation' ? 'bg-rose-700 text-white' : 'bg-rose-200/80 dark:bg-rose-900 text-rose-900 dark:text-rose-200'">
                   {{ fieldStats.highVariation ?? 0 }}
@@ -468,6 +468,19 @@ export interface FieldStatsSummary {
                 </button>
 
                 <div class="flex items-center gap-1 flex-wrap">
+                  <span class="text-[11px] font-semibold text-rose-900/80 dark:text-rose-200/80 mr-0.5">Limite:</span>
+                  @for (pct of thresholdOptions; track pct) {
+                    <button type="button"
+                      (click)="highVariationThresholdPctChange.emit(pct)"
+                      [class]="highVariationThresholdPct === pct ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-bold shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-rose-200/80 dark:border-rose-800/60 hover:bg-rose-100/60'"
+                      class="px-2 py-1 rounded-lg font-mono text-[11px] transition-all cursor-pointer"
+                      [title]="'Salvar limite ±' + pct + '% para esta utilidade'">
+                      ±{{ pct }}%
+                    </button>
+                  }
+                </div>
+
+                <div class="flex items-center gap-1 flex-wrap">
                   <span class="text-[11px] font-semibold text-rose-900/80 dark:text-rose-200/80 mr-0.5">Piso em R$:</span>
                   @for (floor of costImpactOptions; track floor) {
                     <button type="button"
@@ -480,14 +493,24 @@ export interface FieldStatsSummary {
                 </div>
               </div>
 
-              <button type="button"
-                (click)="openAiPreAudit.emit()"
-                [disabled]="(fieldStats.highVariation ?? 0) === 0"
-                class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-                title="Executar pré-auditoria com IA nas lojas filtradas com variação acima de ±{{ highVariationThresholdPct }}%">
-                <span>🤖</span>
-                <span>Auditar com IA</span>
-              </button>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button"
+                  (click)="copyExecutiveSummary.emit()"
+                  class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+                  title="Copiar resumo executivo de fechamento (e-mail / WhatsApp)">
+                  <span>{{ summaryCopied ? '✓' : '📋' }}</span>
+                  <span>{{ summaryCopied ? 'Resumo copiado' : 'Copiar resumo' }}</span>
+                </button>
+
+                <button type="button"
+                  (click)="openAiPreAudit.emit()"
+                  [disabled]="(fieldStats.highVariation ?? 0) === 0"
+                  class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                  [title]="'Executar pré-auditoria com IA nas lojas filtradas com variação acima de ±' + highVariationThresholdPct + '%'">
+                  <span>🤖</span>
+                  <span>Auditar com IA</span>
+                </button>
+              </div>
             </div>
           }
         </div>
@@ -565,10 +588,12 @@ export class BillFieldControlsComponent {
   @Input() highVariationThresholdPct = 30;
   @Input() highVariationMinCostImpact = 0;
   @Input() highVariationOnlyUnjustified = false;
+  @Input() summaryCopied = false;
   @Input() visibleToTechCount = 0;
   @Input() currentStepRouteOrder: number | undefined;
   @Input({ required: true }) stepIndex = 0;
 
+  readonly thresholdOptions = [20, 30, 40, 50];
   readonly costImpactOptions = [0, 50, 100, 200];
 
   @Output() exportExcel = new EventEmitter<void>();
@@ -582,8 +607,10 @@ export class BillFieldControlsComponent {
   @Output() togglePrevMissingFilter = new EventEmitter<void>();
   @Output() statusFilterChange = new EventEmitter<BillStatusFilter>();
   @Output() audienceFilterChange = new EventEmitter<'all' | 'only_tech' | 'hidden_tech'>();
+  @Output() highVariationThresholdPctChange = new EventEmitter<number>();
   @Output() highVariationMinCostImpactChange = new EventEmitter<number>();
   @Output() highVariationOnlyUnjustifiedChange = new EventEmitter<boolean>();
+  @Output() copyExecutiveSummary = new EventEmitter<void>();
   @Output() openAiPreAudit = new EventEmitter<void>();
   @Output() openPrevMonthAudit = new EventEmitter<void>();
   @Output() mobileViewModeChange = new EventEmitter<'cards' | 'step'>();

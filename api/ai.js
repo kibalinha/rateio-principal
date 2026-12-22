@@ -12,6 +12,34 @@ const OPENROUTER_MODELS = new Set([
 ]);
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_RATE_LIMIT_PER_MINUTE = 60;
+const rateBuckets = new Map();
+
+function getClientIp(req) {
+  const fwd = req.headers?.['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  if (Array.isArray(fwd) && fwd.length > 0) {
+    return String(fwd[0]).split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+export function checkRateLimit(clientKey, limitPerMin = DEFAULT_RATE_LIMIT_PER_MINUTE, now = Date.now()) {
+  const limit = Number.isFinite(limitPerMin) && limitPerMin > 0 ? Math.floor(limitPerMin) : DEFAULT_RATE_LIMIT_PER_MINUTE;
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const prev = rateBuckets.get(clientKey) || [];
+  const active = prev.filter(ts => ts > cutoff);
+  if (active.length >= limit) {
+    rateBuckets.set(clientKey, active);
+    return { allowed: false, remaining: 0, retryAfterSec: Math.ceil((active[0] + RATE_LIMIT_WINDOW_MS - now) / 1000) };
+  }
+  active.push(now);
+  rateBuckets.set(clientKey, active);
+  return { allowed: true, remaining: limit - active.length, retryAfterSec: 0 };
+}
 
 function extractOrigin(headerValue) {
   if (!headerValue || typeof headerValue !== 'string') return '';
@@ -57,10 +85,16 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-async function forwardUpstreamJson(res, upstream) {
+async function forwardUpstreamJson(res, upstream, meta) {
   const text = await upstream.text();
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');
+  if (meta?.provider) {
+    res.setHeader('X-AI-Provider', meta.provider);
+  }
+  if (typeof meta?.startedAt === 'number') {
+    res.setHeader('X-AI-Latency-Ms', String(Math.max(0, Date.now() - meta.startedAt)));
+  }
 
   if (!text) {
     if (!upstream.ok) {
@@ -92,6 +126,19 @@ export default async function handler(req, res) {
   }
   if (!isOriginAllowed(req)) {
     return res.status(403).json({ error: 'Origem não autorizada' });
+  }
+
+  const startedAt = Date.now();
+  const limitPerMin = Number(process.env.AI_RATE_LIMIT_PER_MINUTE) || DEFAULT_RATE_LIMIT_PER_MINUTE;
+  const rate = checkRateLimit(getClientIp(req), limitPerMin, startedAt);
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('X-AI-RateLimit-Remaining', String(rate.remaining));
+  }
+  if (!rate.allowed) {
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+    }
+    return res.status(429).json({ error: 'Limite de requisições de IA excedido. Tente novamente em instantes.' });
   }
 
   const contentLength = Number(req.headers?.['content-length']);
@@ -169,7 +216,7 @@ export default async function handler(req, res) {
         body: JSON.stringify({ ...payload, model }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
       });
-      return await forwardUpstreamJson(res, upstream);
+      return await forwardUpstreamJson(res, upstream, { provider: 'groq', startedAt });
     }
 
     if (provider === 'gemini') {
@@ -188,7 +235,7 @@ export default async function handler(req, res) {
           signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
         }
       );
-      return await forwardUpstreamJson(res, upstream);
+      return await forwardUpstreamJson(res, upstream, { provider: 'gemini', startedAt });
     }
 
     if (provider === 'openrouter') {
@@ -210,7 +257,7 @@ export default async function handler(req, res) {
         body: JSON.stringify({ ...payload, model }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
       });
-      return await forwardUpstreamJson(res, upstream);
+      return await forwardUpstreamJson(res, upstream, { provider: 'openrouter', startedAt });
     }
 
     return res.status(400).json({ error: 'Provedor inválido' });

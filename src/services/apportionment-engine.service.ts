@@ -343,6 +343,109 @@ export function evaluateAlertSeverity(diffAvgPct: number, momPct: number | null)
   return 'normal';
 }
 
+export interface ReconciliationBalanceResult {
+  totalBill: number;
+  sumDistributed: number;
+  /** Diferença residual em reais (totalBill - sumDistributed). */
+  diffAmount: number;
+  /** Diferença residual inteira em centavos. */
+  diffCents: number;
+  isBalanced: boolean;
+  /** Verdadeiro quando há resíduo de centavos que deve constar na linha de ajuste da administração. */
+  needsAdjustmentLine: boolean;
+  suggestedAdminAdjustment: number;
+}
+
+export function computeReconciliationBalance(params: {
+  totalBill: number;
+  tenantsCost: number;
+  acCost?: number;
+  commonAreaCost: number;
+  tolerance?: number;
+}): ReconciliationBalanceResult {
+  const totalBill = roundCurrency(Number.isFinite(params.totalBill) ? params.totalBill : 0);
+  const tenantsCost = roundCurrency(Number.isFinite(params.tenantsCost) ? params.tenantsCost : 0);
+  const acCost = roundCurrency(Number.isFinite(params.acCost) ? Number(params.acCost) : 0);
+  const commonAreaCost = roundCurrency(Number.isFinite(params.commonAreaCost) ? params.commonAreaCost : 0);
+  const sumDistributed = roundCurrency(tenantsCost + acCost + commonAreaCost);
+  const diffAmount = roundCurrency(totalBill - sumDistributed);
+  const diffCents = Math.round(diffAmount * 100);
+  const tolerance = Number.isFinite(params.tolerance) ? Math.max(0, Number(params.tolerance)) : 0.05;
+  return {
+    totalBill,
+    sumDistributed,
+    diffAmount,
+    diffCents,
+    isBalanced: Math.abs(diffAmount) <= tolerance,
+    needsAdjustmentLine: diffCents !== 0,
+    suggestedAdminAdjustment: diffAmount
+  };
+}
+
+export interface CompositeMeterSwapParams {
+  prevReading: number;
+  oldMeterFinalReading: number;
+  newMeterInitialReading: number;
+  newMeterCurrentReading: number;
+  oldConstant?: number;
+  newConstant?: number;
+  adjustment?: number;
+  oldRollover?: boolean;
+  newRollover?: boolean;
+}
+
+export interface CompositeMeterSwapResult {
+  oldSegmentDiff: number;
+  newSegmentDiff: number;
+  oldSegmentConsumption: number;
+  newSegmentConsumption: number;
+  totalConsumption: number;
+}
+
+/**
+ * Calcula o consumo composto quando há troca de medidor no meio do mês:
+ * (leitura retirada - leitura anterior) * constanteAntiga + (leitura atual - leitura inicial novo) * constanteNova.
+ */
+export function calculateCompositeMeterConsumption(
+  params: CompositeMeterSwapParams
+): CompositeMeterSwapResult {
+  const oldConst = Number.isFinite(params.oldConstant) && Number(params.oldConstant) > 0 ? Number(params.oldConstant) : 1;
+  const newConst = Number.isFinite(params.newConstant) && Number(params.newConstant) > 0 ? Number(params.newConstant) : oldConst;
+  const adjustment = Number.isFinite(params.adjustment) && Number(params.adjustment) > 0 ? Number(params.adjustment) : 1;
+
+  const oldSegmentDiff = calculateReadingDifference(params.oldMeterFinalReading, params.prevReading, !!params.oldRollover);
+  const newSegmentDiff = calculateReadingDifference(params.newMeterCurrentReading, params.newMeterInitialReading, !!params.newRollover);
+
+  const oldSegmentConsumption = oldSegmentDiff * oldConst * adjustment;
+  const newSegmentConsumption = newSegmentDiff * newConst * adjustment;
+
+  return {
+    oldSegmentDiff,
+    newSegmentDiff,
+    oldSegmentConsumption,
+    newSegmentConsumption,
+    totalConsumption: oldSegmentConsumption + newSegmentConsumption
+  };
+}
+
+/**
+ * Média móvel dos últimos N meses válidos (descarta NaN/Infinity e negativos).
+ */
+export function calculateMovingAverage(values: number[], windowSize: number = 3): number | null {
+  const safeWindow = Math.max(1, Math.floor(windowSize));
+  const valid = values.filter(v => Number.isFinite(v) && v >= 0).slice(-safeWindow);
+  if (valid.length === 0) return null;
+  const sum = valid.reduce((acc, v) => acc + v, 0);
+  return sum / valid.length;
+}
+
+/**
+ * Variação sazonal ano contra ano (YoY) em porcentagem.
+ */
+export function calculateYoYVariationPct(current: number, sameMonthLastYear: number): number | null {
+  return calculateVariationPct(current, sameMonthLastYear);
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -356,6 +459,10 @@ export class ApportionmentEngineService {
   calculateCommonArea = calculateCommonArea;
   calculateVariationPct = calculateVariationPct;
   evaluateAlertSeverity = evaluateAlertSeverity;
+  computeReconciliationBalance = computeReconciliationBalance;
+  calculateCompositeMeterConsumption = calculateCompositeMeterConsumption;
+  calculateMovingAverage = calculateMovingAverage;
+  calculateYoYVariationPct = calculateYoYVariationPct;
 
   /**
    * Consolidação geral do rateio de um mês

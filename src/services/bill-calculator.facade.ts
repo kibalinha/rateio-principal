@@ -6,7 +6,10 @@ import { IndexedDbService } from './indexed-db.service';
 import { ApportionmentEngineService, parsePtBrNumber, formatPtBrInput, roundCurrency } from './apportionment-engine.service';
 import { BillOcrPhotoFacade } from './bill-ocr-photo.facade';
 import { BillExportFacade, BillExportSnapshot, StoreVoucherContext } from './bill-export.facade';
-import { AiPreAuditResult, AiPreAuditService } from './ai-pre-audit.service';
+import { AiPreAuditResult, AiPreAuditService, buildJustificationDraft } from './ai-pre-audit.service';
+import { AuditLogService } from './audit-log.service';
+import { VariationConfigService } from './variation-config.service';
+import { buildExecutiveClosingSummary } from './closing-summary.helpers';
 import {
   computeHistoricalStats,
   computeZeroConsumptionLearning,
@@ -68,6 +71,8 @@ export class BillCalculatorFacade {
   readonly ocrPhotoFacade = inject(BillOcrPhotoFacade);
   readonly billExportFacade = inject(BillExportFacade);
   readonly aiPreAuditService = inject(AiPreAuditService);
+  readonly auditLogService = inject(AuditLogService);
+  readonly variationConfigService = inject(VariationConfigService);
 
   // Core Selection State
   readonly utilityType = signal<UtilityType>('luz');
@@ -103,9 +108,12 @@ export class BillCalculatorFacade {
   readonly searchQuery = signal<string>('');
   readonly statusFilter = signal<BillStatusFilter>('all');
   readonly audienceFilter = signal<'all' | 'only_tech' | 'hidden_tech'>('all');
-  readonly highVariationThresholdPct = signal<number>(DEFAULT_HIGH_VARIATION_THRESHOLD_PCT);
+  readonly highVariationThresholdPct = computed(() =>
+    this.variationConfigService.getThreshold(this.utilityType())
+  );
   readonly highVariationMinCostImpact = signal<number>(0);
   readonly highVariationOnlyUnjustified = signal<boolean>(false);
+  readonly summaryCopied = signal<boolean>(false);
   readonly sortBy = signal<string>('route');
   readonly sortDirection = signal<'asc' | 'desc'>('asc');
   readonly mobileViewMode = signal<'cards' | 'step'>('cards');
@@ -1727,7 +1735,64 @@ export class BillCalculatorFacade {
   justifyStoreFromAiPreAudit(storeId: string) {
     const row = this.fieldTableData().find(r => r.storeId === storeId);
     if (!row) return;
+    this.auditLogService.record({
+      actor: this.authService.user()?.email || 'operador',
+      action: 'justify',
+      utilityType: this.utilityType(),
+      month: this.selectedMonth(),
+      storeId: row.storeId,
+      luc: row.luc,
+      reason: 'Aberta justificativa via Pré-auditoria IA'
+    });
     this.showAiPreAuditModal.set(false);
     this.openQuickJustifyModal(row);
+  }
+
+  setHighVariationThreshold(pct: number) {
+    const prev = this.highVariationThresholdPct();
+    const updated = this.variationConfigService.setThreshold(this.utilityType(), pct);
+    if (prev !== updated) {
+      this.auditLogService.record({
+        actor: this.authService.user()?.email || 'operador',
+        action: 'threshold_change',
+        utilityType: this.utilityType(),
+        month: this.selectedMonth(),
+        field: 'highVariationThresholdPct',
+        previousValue: prev,
+        newValue: updated
+      });
+    }
+  }
+
+  getJustificationDraft(storeId: string): string {
+    const row = this.fieldTableData().find(r => r.storeId === storeId);
+    if (!row) return '';
+    return buildJustificationDraft(row, this.utilityType(), this.selectedMonth());
+  }
+
+  async copyExecutiveClosingSummary(): Promise<string> {
+    const text = buildExecutiveClosingSummary({
+      utilityType: this.utilityType(),
+      month: this.selectedMonth(),
+      thresholdPct: this.highVariationThresholdPct(),
+      minCostImpact: this.highVariationMinCostImpact(),
+      totalBillAmount: this.totalBillAmount(),
+      totalDistributedCost: this.totalDistributedCost(),
+      airConditioningCost: this.airConditioningCost(),
+      commonAreaCost: this.commonAreaCost(),
+      rows: this.fieldTableData(),
+      analystReviewedBy: this.lockedBy(),
+      managerApprovedBy: this.isLocked() ? this.lockedBy() : null
+    });
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        this.summaryCopied.set(true);
+        setTimeout(() => this.summaryCopied.set(false), 2500);
+      }
+    } catch {
+      // Clipboard indisponível em ambiente sem permissão
+    }
+    return text;
   }
 }
