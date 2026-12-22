@@ -39,7 +39,8 @@ export class NavigationService {
   };
 
   private readonly onWindowFocusOrPageShow = () => {
-    if (this.currentView() === 'calculator' || this.isRecentlyLocked()) {
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (this.isRecentlyLocked() || (isMobileViewport && this.currentView() === 'calculator')) {
       this.lockNavigation(1800);
     }
   };

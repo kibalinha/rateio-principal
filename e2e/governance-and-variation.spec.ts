@@ -67,7 +67,8 @@ test.describe('ShopRateio - Governança, Variação ±%, Troca de Medidor e Tril
     await expect(fieldControls.getByRole('button', { name: /Auditar com IA/i }).first()).toBeVisible();
 
     // Limite ±% e Piso em R$
-    await expect(fieldControls.locator('input[type="number"]').first()).toBeVisible();
+    await expect(fieldControls.getByRole('button', { name: '±30%' })).toBeVisible();
+    await expect(fieldControls.getByRole('button', { name: 'R$ 0' })).toBeVisible();
 
     // Voltar para Todas para testar botões de linha
     const allFilterBtn = fieldControls.getByRole('button', { name: /^Todas/i }).first();
@@ -91,8 +92,7 @@ test.describe('ShopRateio - Governança, Variação ±%, Troca de Medidor e Tril
 
     // 3. Modal Trilha de Auditoria na barra superior
     const auditLogBtn = page
-      .locator('app-bill-top-bar button')
-      .filter({ hasText: /^.*Auditoria$/i })
+      .locator('app-bill-top-bar button[aria-label="Abrir log de auditoria"]')
       .first();
     await expect(auditLogBtn).toBeVisible();
     await auditLogBtn.click();
