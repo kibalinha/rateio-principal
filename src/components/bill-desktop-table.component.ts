@@ -177,8 +177,13 @@ import {
                         [class.bg-amber-50/20]="item.validationAlert.severity === 'warning'"
                         [class.dark:bg-amber-950/15]="item.validationAlert.severity === 'warning'">
                       <td class="p-3 font-medium text-slate-800 dark:text-slate-100 border-r border-slate-100 dark:border-slate-800">
-                          <div class="truncate max-w-[140px] font-semibold flex items-center gap-1.5" [title]="item.storeName">
-                            <span>{{ item.storeName }}</span>
+                          <div class="truncate max-w-[160px] font-semibold flex items-center gap-1.5" [title]="item.storeName">
+                            <button type="button"
+                              (click)="openStoreComparison.emit(item)"
+                              class="truncate text-left hover:text-teal-700 dark:hover:text-teal-400 hover:underline decoration-teal-500/60 underline-offset-2 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded"
+                              [title]="'Clique para comparar ' + item.storeName + ' (mês anterior vs. atual com fotos, leitura e consumo)'">
+                              {{ item.storeName }}
+                            </button>
                             @if (item.validationAlert.hasAlert) {
                               <span class="text-[10px] px-1.5 py-0.5 rounded font-black cursor-help shrink-0 shadow-2xs"
                                 [class.bg-rose-600]="item.validationAlert.severity === 'critical'"
@@ -230,6 +235,7 @@ import {
                                   <span aria-hidden="true">🔄</span><span>Troca</span>
                                 </button>
                               }
+                              <button type="button" (click)="openStoreComparison.emit(item)" title="Comparar mês anterior vs. atual (fotos, leitura e consumo)" class="text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer flex items-center gap-0.5"><span>⇄</span><span>Comparar</span></button>
                               <button type="button" (click)="openStoreVoucher.emit(item)" title="Gerar espelho do lojista" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer flex items-center gap-0.5"><span>📲</span><span>Espelho</span></button>
                             </div>
                           </div>
@@ -613,6 +619,7 @@ export class BillDesktopTableComponent {
   @Output() toggleExcludeFromBill = new EventEmitter<string>();
   @Output() toggleHideFromTech = new EventEmitter<string>();
   @Output() openStoreVoucher = new EventEmitter<BillTableRow>();
+  @Output() openStoreComparison = new EventEmitter<BillTableRow>();
   @Output() openAnomalyModal = new EventEmitter<BillTableRow>();
   @Output() openQuickJustifyModal = new EventEmitter<BillTableRow>();
   @Output() quickJustifyStore = new EventEmitter<QuickJustifyEvent>();

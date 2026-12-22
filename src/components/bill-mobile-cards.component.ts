@@ -62,9 +62,13 @@ import {
                                   <span>{{ item.excludedFromBill ? '🚫 Fora do SAP' : '✓ No SAP' }}</span>
                                 </button>
                              </div>
-                             <div class="font-bold text-slate-900 dark:text-white text-base mt-1 leading-tight">
-                               {{ item.storeName }}
-                             </div>
+                             <button type="button"
+                               (click)="openStoreComparison.emit(item)"
+                               class="text-left font-bold text-slate-900 dark:text-white hover:text-teal-700 dark:hover:text-teal-400 text-base mt-1 leading-tight flex items-center gap-1.5 cursor-pointer group/name focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded"
+                               [title]="'Clique para comparar ' + item.storeName + ' (mês anterior vs. atual)'">
+                               <span class="group-hover/name:underline underline-offset-2">{{ item.storeName }}</span>
+                               <span class="text-xs text-teal-600/80 dark:text-teal-400/80 shrink-0" aria-hidden="true">⇄</span>
+                             </button>
                            </div>
 
                            <div class="text-right shrink-0">
@@ -594,6 +598,7 @@ export class BillMobileCardsComponent {
   @Output() resetFilters = new EventEmitter<void>();
   @Output() applyDecimalTypo = new EventEmitter<{ storeId: string; suggestedReading: number }>();
   @Output() openMeterSwap = new EventEmitter<BillTableRow>();
+  @Output() openStoreComparison = new EventEmitter<BillTableRow>();
 
   isHighVar(item: BillTableRow): boolean {
     return isBillRowHighVariation(item, {

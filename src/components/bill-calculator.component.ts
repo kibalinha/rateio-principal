@@ -1,4 +1,4 @@
-import { Component, HostListener, OnDestroy, inject } from '@angular/core';
+import { Component, HostListener, OnDestroy, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
@@ -9,6 +9,7 @@ import { BillImportFacade } from '../services/bill-import.facade';
 import { BillReadingActionsFacade } from '../services/bill-reading-actions.facade';
 import { BillCalculatorFacade } from '../services/bill-calculator.facade';
 import { AnomalyModalData, ExcelImportRowPreview } from '../models';
+import { BillTableRow } from './bill-subcomponents.types';
 
 import { AnomalyModalComponent } from './anomaly-modal.component';
 import { MeterPhotoModalComponent } from './meter-photo-modal.component';
@@ -32,6 +33,7 @@ import { AiPreAuditModalComponent } from './ai-pre-audit-modal.component';
 import { MeterSwapModalComponent } from './meter-swap-modal.component';
 import { AuditLogModalComponent } from './audit-log-modal.component';
 import { HighVariationReviewModalComponent } from './high-variation-review-modal.component';
+import { StoreComparisonModalComponent } from './store-comparison-modal.component';
 
 export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent };
 
@@ -70,7 +72,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
     BillNoteModalComponent,
     MeterSwapModalComponent,
     AuditLogModalComponent,
-    HighVariationReviewModalComponent
+    HighVariationReviewModalComponent,
+    StoreComparisonModalComponent
   ],
   template: `
     <div class="space-y-6 pb-20 md:pb-0">
@@ -245,6 +248,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
                 (toggleExcludeFromBill)="facade.toggleExcludeFromBill($event)"
                 (toggleHideFromTech)="facade.toggleHideFromTech($event)"
                 (openStoreVoucher)="facade.openStoreVoucher($event)"
+                (openStoreComparison)="openStoreComparison($event)"
                 (openAnomalyModal)="facade.openAnomalyModal($event)"
                 (openQuickJustifyModal)="facade.openQuickJustifyModal($event)"
                 (quickJustifyStore)="facade.quickJustifyStore($event.storeId, $event.reason, $event.replicatePrevReading)"
@@ -300,6 +304,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
                   (deletePhoto)="facade.confirmDeletePhoto($event.storeId, $event.storeName)"
                   (applyDecimalTypo)="facade.applyDecimalTypoFix($event.storeId, $event.suggestedReading)"
                   (openMeterSwap)="facade.openMeterSwapModal($event)"
+                  (openStoreComparison)="openStoreComparison($event)"
                   (resetStatusFilter)="facade.statusFilter.set('all')"
                   (resetFilters)="facade.statusFilter.set('all'); facade.searchQuery.set('')"
                 />
@@ -603,11 +608,67 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (justify)="facade.quickJustifyStore($event.storeId, $event.reason, $event.replicateReading)"
         (closed)="facade.closeQuickJustifyModal()"
       />
+
+      <app-store-comparison-modal
+        [isOpen]="!!selectedComparisonStoreId()"
+        [row]="selectedComparisonRow()"
+        [utilityType]="facade.utilityType()"
+        [unit]="facade.getUnit()"
+        [selectedMonth]="facade.selectedMonth()"
+        [prevMonth]="facade.getPreviousMonth(facade.selectedMonth())"
+        [meterPhotos]="facade.meterPhotos()"
+        [highVariationThresholdPct]="facade.highVariationThresholdPct()"
+        [highVariationMinCostImpact]="facade.highVariationMinCostImpact()"
+        [currentIndex]="selectedComparisonIndex()"
+        [totalCount]="facade.filteredTableData().length"
+        (close)="closeStoreComparison()"
+        (previous)="navigateComparison(-1)"
+        (next)="navigateComparison(1)"
+        (openVoucher)="openVoucherFromComparison($event)"
+      />
     </div>
   `
 })
 export class BillCalculatorComponent implements OnDestroy {
   readonly facade = inject(BillCalculatorFacade);
+
+  readonly selectedComparisonStoreId = signal<string | null>(null);
+  readonly selectedComparisonIndex = computed(() => {
+    const id = this.selectedComparisonStoreId();
+    if (!id) return -1;
+    return this.facade.filteredTableData().findIndex(r => r.storeId === id);
+  });
+  readonly selectedComparisonRow = computed<BillTableRow | null>(() => {
+    const id = this.selectedComparisonStoreId();
+    if (!id) return null;
+    return (
+      this.facade.filteredTableData().find(r => r.storeId === id) ||
+      this.facade.tableData().find(r => r.storeId === id) ||
+      null
+    );
+  });
+
+  openStoreComparison(row: BillTableRow) {
+    this.selectedComparisonStoreId.set(row.storeId);
+  }
+
+  closeStoreComparison() {
+    this.selectedComparisonStoreId.set(null);
+  }
+
+  navigateComparison(delta: number) {
+    const list = this.facade.filteredTableData();
+    const idx = this.selectedComparisonIndex();
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < list.length) {
+      this.selectedComparisonStoreId.set(list[nextIdx].storeId);
+    }
+  }
+
+  openVoucherFromComparison(row: BillTableRow) {
+    this.closeStoreComparison();
+    this.facade.openStoreVoucher(row);
+  }
 
   @HostListener('window:beforeunload')
   @HostListener('window:pagehide')
