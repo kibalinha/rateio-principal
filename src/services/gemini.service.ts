@@ -1,5 +1,6 @@
-﻿import { Injectable, inject } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { SecuritySanitizerService } from './security-sanitizer.service';
+import { SupabaseService } from './supabase.service';
 
 import { MeterOcrResult, OcrReadingContext } from '../models';
 import {
@@ -40,6 +41,31 @@ export class GeminiService {
       return new SecuritySanitizerService();
     }
   })();
+
+  private supabase: SupabaseService | null = (() => {
+    try {
+      return inject(SupabaseService);
+    } catch {
+      return null;
+    }
+  })();
+
+  private async getProxyHeaders(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const client = this.supabase?.getClient?.();
+      if (client?.auth?.getSession) {
+        const result = await client.auth.getSession();
+        const token = result?.data?.session?.access_token;
+        if (typeof token === 'string' && token.trim().length > 0) {
+          headers['Authorization'] = `Bearer ${token.trim()}`;
+        }
+      }
+    } catch {
+      // Sem sessão/DI válida: segue sem header Authorization (modo opcional).
+    }
+    return headers;
+  }
 
   private cooldownUntil: Record<OcrEngineProvider, number> = {
     gemini: 0,
@@ -152,7 +178,7 @@ export class GeminiService {
         })
       : await fetch(AI_PROXY_URL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await this.getProxyHeaders(),
           body: JSON.stringify({ provider: 'groq', model, payload }),
           signal
         });
@@ -187,7 +213,7 @@ export class GeminiService {
         })
       : await fetch(AI_PROXY_URL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await this.getProxyHeaders(),
           body: JSON.stringify({ provider: 'openrouter', model, payload }),
           signal
         });
@@ -226,7 +252,7 @@ export class GeminiService {
         })
       : await fetch(AI_PROXY_URL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await this.getProxyHeaders(),
           body: JSON.stringify({ provider: 'gemini', model, payload }),
           signal
         });

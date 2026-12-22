@@ -1,14 +1,15 @@
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 
 @Component({
   selector: 'app-quick-justify-modal',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, FormsModule],
   template: `
     @if (isOpen && store) {
       <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in" role="dialog" aria-modal="true" (click)="onClose()">
-        <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4" (click)="$event.stopPropagation()">
+        <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4" (click)="$event.stopPropagation()">
           <div class="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <div>
               <div class="flex items-center gap-2">
@@ -80,6 +81,38 @@ import { CommonModule } from '@angular/common';
             </button>
           </div>
 
+          <!-- Justificativa Personalizada / Rascunho Automático -->
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Justificativa Personalizada / Rascunho Automático
+              </h4>
+              <button
+                type="button"
+                (click)="applyDraft()"
+                [disabled]="!draftText"
+                class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 disabled:opacity-45 disabled:cursor-not-allowed text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold cursor-pointer transition-colors shrink-0">
+                ✨ Gerar rascunho
+              </button>
+            </div>
+
+            <textarea
+              [(ngModel)]="customReason"
+              rows="3"
+              placeholder="Descreva a justificativa ou clique em 'Gerar rascunho' para preencher automaticamente..."
+              class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-white text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400 resize-y"></textarea>
+
+            <div class="flex justify-end">
+              <button
+                type="button"
+                (click)="saveCustomReason()"
+                [disabled]="!customReason.trim()"
+                class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer transition-colors shadow-xs">
+                Salvar Justificativa
+              </button>
+            </div>
+          </div>
+
           <div class="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
             <button type="button" 
               (click)="onClose()" 
@@ -92,13 +125,38 @@ import { CommonModule } from '@angular/common';
     }
   `
 })
-export class QuickJustifyModalComponent {
+export class QuickJustifyModalComponent implements OnChanges {
   @Input() isOpen = false;
   @Input() store: any = null;
   @Input() unit = '';
+  @Input() draftText = '';
 
   @Output() justify = new EventEmitter<{ storeId: string; reason: string; replicateReading: boolean }>();
   @Output() closed = new EventEmitter<void>();
+
+  customReason = '';
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['store'] || changes['isOpen']) {
+      this.customReason = '';
+    }
+  }
+
+  applyDraft(): void {
+    if (!this.draftText) return;
+    this.customReason = this.draftText;
+  }
+
+  saveCustomReason(): void {
+    if (!this.store) return;
+    const trimmed = this.customReason.trim();
+    if (!trimmed) return;
+    this.justify.emit({
+      storeId: this.store.storeId,
+      reason: trimmed,
+      replicateReading: false
+    });
+  }
 
   selectReason(reason: string, replicateReading: boolean = true) {
     if (!this.store) return;

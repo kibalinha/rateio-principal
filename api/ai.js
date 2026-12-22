@@ -12,6 +12,8 @@ const OPENROUTER_MODELS = new Set([
 ]);
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
+const REDIS_TIMEOUT_MS = 2_000;
+const AUTH_TIMEOUT_MS = 4_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const DEFAULT_RATE_LIMIT_PER_MINUTE = 60;
 const rateBuckets = new Map();
@@ -30,6 +32,16 @@ function getClientIp(req) {
 export function checkRateLimit(clientKey, limitPerMin = DEFAULT_RATE_LIMIT_PER_MINUTE, now = Date.now()) {
   const limit = Number.isFinite(limitPerMin) && limitPerMin > 0 ? Math.floor(limitPerMin) : DEFAULT_RATE_LIMIT_PER_MINUTE;
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  if (rateBuckets.size > 500) {
+    for (const [key, timestamps] of rateBuckets) {
+      const remainingTs = timestamps.filter(ts => ts > cutoff);
+      if (remainingTs.length === 0) {
+        rateBuckets.delete(key);
+      } else if (remainingTs.length !== timestamps.length) {
+        rateBuckets.set(key, remainingTs);
+      }
+    }
+  }
   const prev = rateBuckets.get(clientKey) || [];
   const active = prev.filter(ts => ts > cutoff);
   if (active.length >= limit) {
@@ -39,6 +51,141 @@ export function checkRateLimit(clientKey, limitPerMin = DEFAULT_RATE_LIMIT_PER_M
   active.push(now);
   rateBuckets.set(clientKey, active);
   return { allowed: true, remaining: limit - active.length, retryAfterSec: 0 };
+}
+
+function getRedisRestConfig() {
+  const upstashUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const upstashToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  if (upstashUrl && upstashToken) {
+    return { url: upstashUrl.replace(/\/+$/, ''), token: upstashToken };
+  }
+  const kvUrl = (process.env.KV_REST_API_URL || '').trim();
+  const kvToken = (process.env.KV_REST_API_TOKEN || '').trim();
+  if (kvUrl && kvToken) {
+    return { url: kvUrl.replace(/\/+$/, ''), token: kvToken };
+  }
+  return null;
+}
+
+export async function checkDistributedRateLimit(
+  clientKey,
+  limitPerMin = DEFAULT_RATE_LIMIT_PER_MINUTE,
+  now = Date.now(),
+  fetchImpl = fetch
+) {
+  const limit = Number.isFinite(limitPerMin) && limitPerMin > 0 ? Math.floor(limitPerMin) : DEFAULT_RATE_LIMIT_PER_MINUTE;
+  const redis = getRedisRestConfig();
+  if (!redis) {
+    const res = checkRateLimit(clientKey, limit, now);
+    return { ...res, backend: 'memory' };
+  }
+
+  const windowId = Math.floor(now / RATE_LIMIT_WINDOW_MS);
+  const key = `ai_rl:${windowId}:${clientKey}`;
+
+  try {
+    const response = await fetchImpl(`${redis.url}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${redis.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify([['INCR', key], ['EXPIRE', key, 60, 'NX']]),
+      signal: AbortSignal.timeout(REDIS_TIMEOUT_MS)
+    });
+
+    if (!response?.ok) {
+      throw new Error(`Redis REST HTTP ${response?.status}`);
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data) || data.length === 0 || data[0]?.error || data[1]?.error) {
+      throw new Error('Resposta inválida do pipeline Redis');
+    }
+
+    const count = Number(data[0]?.result);
+    if (!Number.isFinite(count) || count < 0) {
+      throw new Error('Contador inválido do Redis');
+    }
+
+    const allowed = count <= limit;
+    const remaining = Math.max(0, limit - count);
+    const retryAfterSec = allowed
+      ? 0
+      : Math.max(1, Math.ceil(((windowId + 1) * RATE_LIMIT_WINDOW_MS - now) / 1000));
+
+    return { allowed, remaining, retryAfterSec, backend: 'redis' };
+  } catch {
+    const res = checkRateLimit(clientKey, limit, now);
+    return { ...res, backend: 'memory' };
+  }
+}
+
+export async function verifySupabaseBearerAuth(req, fetchImpl = fetch) {
+  if (process.env.AI_REQUIRE_AUTH !== 'true') {
+    return { ok: true };
+  }
+
+  const rawAuth = req?.headers?.authorization ?? req?.headers?.Authorization;
+  const authHeader = Array.isArray(rawAuth) ? String(rawAuth[0] || '') : (typeof rawAuth === 'string' ? rawAuth : '');
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = match ? match[1].trim() : '';
+
+  if (!token || /\s/.test(token)) {
+    return { ok: false, status: 401, error: 'Autenticação necessária' };
+  }
+
+  const supabaseUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const supabaseKey = (process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  if (!supabaseUrl || !supabaseKey) {
+    return { ok: false, status: 503, error: 'Autenticação não configurada no servidor' };
+  }
+
+  let response;
+  try {
+    response = await fetchImpl(`${supabaseUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: supabaseKey
+      },
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS)
+    });
+  } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      return { ok: false, status: 504, error: 'Tempo limite excedido ao validar autenticação' };
+    }
+    return { ok: false, status: 503, error: 'Falha ao validar autenticação' };
+  }
+
+  if (!response?.ok) {
+    return { ok: false, status: 401, error: 'Sessão inválida ou expirada' };
+  }
+
+  let user;
+  try {
+    user = await response.json();
+  } catch {
+    return { ok: false, status: 401, error: 'Sessão inválida ou expirada' };
+  }
+
+  if (!user || typeof user !== 'object' || !user.id) {
+    return { ok: false, status: 401, error: 'Sessão inválida ou expirada' };
+  }
+
+  const allowedRoles = (process.env.AI_ALLOWED_ROLES || '')
+    .split(',')
+    .map(r => r.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (allowedRoles.length > 0) {
+    const role = String(user.app_metadata?.role || '').trim().toLowerCase();
+    if (!role || !allowedRoles.includes(role)) {
+      return { ok: false, status: 403, error: 'Permissão insuficiente para usar a IA' };
+    }
+  }
+
+  return { ok: true, userId: String(user.id) };
 }
 
 function extractOrigin(headerValue) {
@@ -109,8 +256,7 @@ async function forwardUpstreamJson(res, upstream, meta) {
   } catch {
     if (!upstream.ok) {
       return res.status(upstream.status).json({
-        error: `Erro HTTP ${upstream.status} do provedor de IA`,
-        details: text.slice(0, 300)
+        error: `Erro HTTP ${upstream.status} do provedor de IA`
       });
     }
     return res.status(502).json({ error: 'Resposta inválida (não-JSON) do provedor de IA' });
@@ -128,10 +274,16 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'Origem não autorizada' });
   }
 
+  const auth = await verifySupabaseBearerAuth(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+
   const startedAt = Date.now();
   const limitPerMin = Number(process.env.AI_RATE_LIMIT_PER_MINUTE) || DEFAULT_RATE_LIMIT_PER_MINUTE;
-  const rate = checkRateLimit(getClientIp(req), limitPerMin, startedAt);
+  const rate = await checkDistributedRateLimit(auth.userId || getClientIp(req), limitPerMin, startedAt);
   if (typeof res.setHeader === 'function') {
+    res.setHeader('X-AI-RateLimit-Backend', rate.backend);
     res.setHeader('X-AI-RateLimit-Remaining', String(rate.remaining));
   }
   if (!rate.allowed) {

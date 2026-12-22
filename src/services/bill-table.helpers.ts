@@ -9,12 +9,14 @@ import { BillTableRow } from '../components/bill-subcomponents.types';
 import {
   ApportionmentEngineService,
   calculateVariationPct,
+  computeReconciliationBalance,
   parsePtBrNumber,
   roundCurrency
 } from './apportionment-engine.service';
 import { isStoreHiddenFromTech, normalizeContract, normalizeLuc, normalizeStoreName } from './store.service';
 import {
   AnomalyType,
+  detectDecimalTypoSuggestion,
   evaluateReadingAnomaly,
   HistoricalStoreStats,
   ZeroConsumptionLearning
@@ -106,10 +108,21 @@ export interface ClosingChecklistSummary {
     billAmount: number;
     totalReconciled: number;
     diffFinancial: number;
+    diffAmount: number;
+    diffCents: number;
+    needsAdjustmentLine: boolean;
+    suggestedAdminAdjustment: number;
     isGasAuto: boolean;
     gasConcessionaria: number;
     totalRawGas: number;
     gasDiff: number;
+  };
+  evidence: {
+    passed: boolean;
+    required: boolean;
+    thresholdPct: number;
+    missingCount: number;
+    missingList: Array<{ id: string; luc: string; name: string; variation: number; costDiff: number }>;
   };
   lock: {
     passed: boolean;
@@ -352,6 +365,7 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
       const learnedReason = learnedZero?.learnedReason || 'Loja Fechada / Vaga';
 
       const histData = histAvgMap.get(store.id);
+      const histAvg = histData?.avgConsumption || 0;
       const anomalyEval = evaluateReadingAnomaly({
         isRead,
         storeActive: store.active !== false,
@@ -359,13 +373,23 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
         prevReading,
         consumption,
         prevConsumption: prevData.consumption,
-        histAvgConsumption: histData?.avgConsumption || 0,
+        histAvgConsumption: histAvg,
         prevMonthZero: histData?.prevMonthZero === true,
         isRollover,
         isConfirmed,
         hasVirtualOverride: virtual !== undefined,
         unit
       });
+
+      const decimalTypoSuggestion =
+        isRead && !isRollover && virtual === undefined && !isConfirmed
+          ? detectDecimalTypoSuggestion({
+              currentReading,
+              prevReading,
+              avgConsumption: histAvg > 0 ? histAvg : prevConsumption,
+              constant
+            })
+          : null;
 
       return {
         storeId: store.id,
@@ -414,7 +438,8 @@ export function buildBillTableRows(params: BuildBillTableRowsParams): BillTableR
         isRollover,
         alertSeverity: anomalyEval.alertSeverity,
         validationAlert: anomalyEval.validationAlert,
-        readingDiff
+        readingDiff,
+        decimalTypoSuggestion
       };
     })
     .sort((a, b) => {
@@ -568,6 +593,9 @@ export function computeClosingChecklist(params: {
   isLocked: boolean;
   lockedAt: string | null;
   lockedBy: string | null;
+  highVariationThresholdPct?: number;
+  highVariationMinCostImpact?: number;
+  requireEvidenceForHighVariation?: boolean;
 }): ClosingChecklistSummary {
   const list = params.tableData;
   const totalStores = list.length;
@@ -588,9 +616,26 @@ export function computeClosingChecklist(params: {
   const distributed = Number.isFinite(params.totalDistributedCost) ? params.totalDistributedCost : 0;
   const acCost = Number.isFinite(params.airConditioningCost) ? params.airConditioningCost : 0;
   const commonArea = Number.isFinite(params.commonAreaCost) ? params.commonAreaCost : 0;
-  const totalReconciled = roundCurrency(distributed + acCost + commonArea);
-  const diffFinancial = roundCurrency(Math.abs(totalReconciled - billAmount));
+  const reconciliationBalance = computeReconciliationBalance({
+    totalBill: billAmount,
+    tenantsCost: distributed,
+    acCost,
+    commonAreaCost: commonArea
+  });
+  const totalReconciled = reconciliationBalance.sumDistributed;
+  const diffFinancial = roundCurrency(Math.abs(reconciliationBalance.diffAmount));
   const isReconciled = billAmount > 0 ? diffFinancial <= 0.5 : true;
+
+  const thresholdPct = params.highVariationThresholdPct ?? DEFAULT_HIGH_VARIATION_THRESHOLD_PCT;
+  const minCostImpact = params.highVariationMinCostImpact ?? 0;
+  const requireEvidence = Boolean(params.requireEvidenceForHighVariation);
+  const missingEvidenceRows = list.filter(
+    item =>
+      isBillRowHighVariation(item, { thresholdPct, minCostImpact }) &&
+      !item.hasPhoto &&
+      isBillRowUnjustified(item)
+  );
+  const evidencePassed = requireEvidence ? missingEvidenceRows.length === 0 : true;
 
   const gasConcessionaria = Number.isFinite(params.gasTotalReading) ? params.gasTotalReading : 0;
   const isGasAuto = params.gasAutoDistribute;
@@ -598,8 +643,8 @@ export function computeClosingChecklist(params: {
   const gasDiff = Math.abs(gasConcessionaria - totalRawGas);
 
   const isLocked = params.isLocked;
-  const canFreeze = isComplete && hasZeroAnomalies && isContinuityComplete;
-  const allPassed = isComplete && hasZeroAnomalies && isContinuityComplete && isReconciled && isLocked;
+  const canFreeze = isComplete && hasZeroAnomalies && isContinuityComplete && evidencePassed;
+  const allPassed = isComplete && hasZeroAnomalies && isContinuityComplete && isReconciled && isLocked && evidencePassed;
 
   return {
     readings: {
@@ -640,10 +685,27 @@ export function computeClosingChecklist(params: {
       billAmount,
       totalReconciled,
       diffFinancial,
+      diffAmount: reconciliationBalance.diffAmount,
+      diffCents: reconciliationBalance.diffCents,
+      needsAdjustmentLine: reconciliationBalance.needsAdjustmentLine,
+      suggestedAdminAdjustment: reconciliationBalance.suggestedAdminAdjustment,
       isGasAuto,
       gasConcessionaria,
       totalRawGas,
       gasDiff
+    },
+    evidence: {
+      passed: evidencePassed,
+      required: requireEvidence,
+      thresholdPct,
+      missingCount: missingEvidenceRows.length,
+      missingList: missingEvidenceRows.map(i => ({
+        id: i.storeId,
+        luc: i.luc,
+        name: i.storeName,
+        variation: i.variation,
+        costDiff: roundCurrency((i.cost || 0) - (i.prevCost || 0))
+      }))
     },
     lock: {
       passed: isLocked,

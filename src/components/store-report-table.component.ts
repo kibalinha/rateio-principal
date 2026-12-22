@@ -33,6 +33,7 @@ import { isHighVariation } from '../services/bill-table.helpers';
                 <th class="p-3.5 text-right">Consumo da Loja</th>
                 <th class="p-3.5 text-center">Desvio da Média</th>
                 <th class="p-3.5 text-center">Variação MoM</th>
+                <th class="p-3.5 text-center">Média 3M / YoY</th>
                 <th class="p-3.5 text-right">Preço Unitário</th>
                 <th class="p-3.5 text-right">Valor Pago (Est.)</th>
                 <th class="p-3.5 text-center">Diagnóstico</th>
@@ -95,6 +96,27 @@ import { isHighVariation } from '../services/bill-table.helpers';
                     }
                   </td>
 
+                  <!-- Moving Avg 3M / YoY -->
+                  <td class="p-3.5 text-center whitespace-nowrap font-mono text-xs">
+                    <div class="flex flex-col items-center gap-1">
+                      @if (item.movingAvg3m !== null && item.movingAvg3m !== undefined) {
+                        <span class="font-semibold text-slate-700 dark:text-slate-200">
+                          {{ item.movingAvg3m | number:'1.0-2' }} <span class="text-[11px] font-normal text-slate-400">{{ unit }}</span>
+                        </span>
+                      } @else {
+                        <span class="text-slate-300 dark:text-slate-600 font-normal">—</span>
+                      }
+                      @if (item.yoyDiffPct !== null && item.yoyDiffPct !== undefined) {
+                        <span class="px-2 py-0.5 rounded font-bold text-[11px]"
+                          [class]="isHighVar(item.yoyDiffPct)
+                            ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60'
+                            : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
+                          YoY {{ item.yoyDiffPct > 0 ? '+' : '' }}{{ item.yoyDiffPct | number:'1.1-1' }}%
+                        </span>
+                      }
+                    </div>
+                  </td>
+
                   <!-- Unit Price -->
                   <td class="p-3.5 text-right font-mono text-slate-400 dark:text-slate-500 whitespace-nowrap">
                     {{ item.unitPrice | currency:'BRL':'symbol':'1.6-6' }}
@@ -151,7 +173,7 @@ import { isHighVariation } from '../services/bill-table.helpers';
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="9" class="p-8 text-center text-slate-400 dark:text-slate-500 italic">
+                  <td colspan="10" class="p-8 text-center text-slate-400 dark:text-slate-500 italic">
                     Nenhum lançamento encontrado para a loja e utilidade selecionadas no período.
                   </td>
                 </tr>

@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import JSZip from 'jszip';
 import { Store, MonthlyChartItem, StoreVoucherData, CalculatorExcelOptions, PackageZipOptions } from '../models';
-import { calculateReadingDifference } from './apportionment-engine.service';
+import { calculateReadingDifference, computeReconciliationBalance } from './apportionment-engine.service';
 
 export type { StoreVoucherData, CalculatorExcelOptions, PackageZipOptions };
 
@@ -236,13 +236,28 @@ export class ReportExportService {
       );
     }
 
+    const reconciliationBalance = computeReconciliationBalance({
+      totalBill: options.totalBill || 0,
+      tenantsCost: options.totalDistributedCost || 0,
+      acCost: options.airConditioningCost || 0,
+      commonAreaCost: options.commonAreaCost || 0
+    });
+
     summaryRows.push(
       { 'Parâmetro da Fatura': `Consumo Áreas Comuns (${options.unit})`, 'Valor': Number((options.commonAreaConsumption || 0).toFixed(4)) },
       { 'Parâmetro da Fatura': 'Custo Áreas Comuns (R$)', 'Valor': Number((options.commonAreaCost || 0).toFixed(2)) },
-      { 'Parâmetro da Fatura': 'Total Rateado Fechado (R$)', 'Valor': Number(((options.totalDistributedCost || 0) + (options.airConditioningCost || 0) + (options.commonAreaCost || 0)).toFixed(2)) },
-      { 'Parâmetro da Fatura': 'Diferença de Rateio (R$)', 'Valor': Number((options.totalBill - ((options.totalDistributedCost || 0) + (options.airConditioningCost || 0) + (options.commonAreaCost || 0))).toFixed(2)) },
-      { 'Parâmetro da Fatura': 'Data de Exportação', 'Valor': new Date().toLocaleString('pt-BR') }
+      { 'Parâmetro da Fatura': 'Total Rateado Fechado (R$)', 'Valor': reconciliationBalance.sumDistributed },
+      { 'Parâmetro da Fatura': 'Diferença de Rateio (R$)', 'Valor': reconciliationBalance.diffAmount }
     );
+
+    if (reconciliationBalance.needsAdjustmentLine) {
+      summaryRows.push({
+        'Parâmetro da Fatura': 'Ajuste de Arredondamento (Administração)',
+        'Valor': reconciliationBalance.suggestedAdminAdjustment
+      });
+    }
+
+    summaryRows.push({ 'Parâmetro da Fatura': 'Data de Exportação', 'Valor': new Date().toLocaleString('pt-BR') });
 
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
 
@@ -336,6 +351,16 @@ export class ReportExportService {
       return ` - ${c.name.padEnd(35)}: R$ ${c.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }).join('\n');
 
+    const zipBalance = computeReconciliationBalance({
+      totalBill: options.totalBill || 0,
+      tenantsCost: options.totalDistributedCost || 0,
+      acCost: options.airConditioningCost || 0,
+      commonAreaCost: options.commonAreaCost || 0
+    });
+    const adminAdjustmentLine = zipBalance.needsAdjustmentLine
+      ? `\nAjuste de Arredondamento (Administração): R$ ${zipBalance.suggestedAdminAdjustment.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : '';
+
     const manifestText = 
 `================================================================================
                     PACOTE DE AUDITORIA E FECHAMENTO DE RATEIO
@@ -354,7 +379,7 @@ Consumo Total das Lojas   : ${options.totalStoreConsumption.toLocaleString('pt-B
 Valor Total Rateado Lojas : R$ ${options.totalDistributedCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
 Custo Ar Condicionado     : R$ ${(options.airConditioningCost || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
 Custo Áreas Comuns        : R$ ${(options.commonAreaCost || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-Diferença Residual        : R$ ${(options.totalBill - ((options.totalDistributedCost || 0) + (options.airConditioningCost || 0) + (options.commonAreaCost || 0))).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+Diferença Residual        : R$ ${zipBalance.diffAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${adminAdjustmentLine}
 
 2. DISCRIMINAÇÃO DOS ITENS DE CUSTO DA CONCESSIONÁRIA:
 --------------------------------------------------------------------------------

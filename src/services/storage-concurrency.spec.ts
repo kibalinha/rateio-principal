@@ -783,7 +783,7 @@ describe('Storage Quota & Optimistic Concurrency Control (Passo D)', () => {
       idb.isOnline = () => true;
       idb.syncInFlightPromise = null;
       idb.syncStatus = { set: vi.fn() };
-      idb.lastSyncTime = { set: vi.fn() };
+      idb.lastSyncTimestamp = { set: vi.fn() };
       idb.showToast = vi.fn();
       idb.updatePendingCount = vi.fn().mockResolvedValue(undefined);
       idb.getStores = vi.fn().mockResolvedValue([]);

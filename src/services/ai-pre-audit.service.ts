@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { UtilityType } from '../models';
 import { BillTableRow } from '../components/bill-subcomponents.types';
 import { GeminiService } from './gemini.service';
+import { SupabaseService } from './supabase.service';
 
 export type AiPreAuditCategory =
   | 'typo'
@@ -309,6 +310,31 @@ export class AiPreAuditService {
     }
   })();
 
+  private supabase: SupabaseService | null = (() => {
+    try {
+      return inject(SupabaseService);
+    } catch {
+      return null;
+    }
+  })();
+
+  private async getProxyHeaders(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const client = this.supabase?.getClient?.();
+      if (client?.auth?.getSession) {
+        const result = await client.auth.getSession();
+        const token = result?.data?.session?.access_token;
+        if (typeof token === 'string' && token.trim().length > 0) {
+          headers['Authorization'] = `Bearer ${token.trim()}`;
+        }
+      }
+    } catch {
+      // Sem sessão/DI válida: segue sem header Authorization (modo opcional).
+    }
+    return headers;
+  }
+
   async auditHighVariationStores(
     payload: AiPreAuditPayload,
     signal?: AbortSignal
@@ -349,7 +375,7 @@ export class AiPreAuditService {
           )
         : await fetch(AI_PROXY_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: await this.getProxyHeaders(),
             body: JSON.stringify({
               provider: 'gemini',
               model: GEMINI_AUDIT_MODEL,

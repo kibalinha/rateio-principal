@@ -118,4 +118,20 @@ describe('InteractiveHtmlExportService', () => {
     expect(html).not.toContain('</script><script>alert(1)</script>');
     expect(html).toContain('\\u003c/script\\u003e\\u003cscript\\u003ealert(1)\\u003c/script\\u003e');
   });
+
+  it('exibe ajuste de arredondamento da administração quando há resíduo e selo R$ 0,00 quando exato', () => {
+    const exactSnap = makeSnapshot('luz', '2026-11');
+    const exactHtml = service.buildComparisonHtml({ snapshot: exactSnap, bills });
+    expect(exactHtml).toContain('Conciliação Exata');
+    expect(exactHtml).toContain('R$ 0,00');
+    expect(exactHtml).not.toContain('Ajuste de Arredondamento (Administração)');
+
+    const residualSnap = makeSnapshot('luz', '2026-11');
+    residualSnap.commonAreaCost = 299.98;
+    const residualHtml = service.buildComparisonHtml({ snapshot: residualSnap, bills });
+    expect(residualHtml).toContain('Ajuste de Arredondamento (Administração)');
+    expect(residualHtml).toContain('R$ 0,02');
+    expect(residualHtml).toContain('2 centavo(s)');
+    expect(residualHtml).toContain('"diffCents":2');
+  });
 });

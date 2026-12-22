@@ -326,5 +326,120 @@ describe('store-report.helpers', () => {
       expect(chartData[0].unitPrice).toBe(10);
       expect(chartData[0].cost).toBe(217.75);
     });
+
+    it('calcula movingAvg3m com janela móvel dos 3 meses anteriores', () => {
+      const store = makeStore({ id: 's1', usesAgua: true });
+      const consumptions = [100, 200, 300, 400, 500];
+      const periods = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05'];
+      const allData: Record<string, BillData> = {};
+      const monthlyLists: Record<string, string[]> = {};
+
+      periods.forEach((p, idx) => {
+        allData[`agua_${p}`] = makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: consumptions[idx] }) }
+        });
+        monthlyLists[`agua_${p}`] = ['s1'];
+      });
+
+      const chartData = buildStoreChartData({
+        store,
+        utility: 'agua',
+        startPeriod: '2026-01',
+        endPeriod: '2026-05',
+        allData,
+        monthlyLists,
+        allStores: [store],
+        allPeriods: periods,
+        reportPhotos: {}
+      });
+
+      expect(chartData.map(d => d.movingAvg3m)).toEqual([
+        null,
+        100,
+        150,
+        200,
+        300
+      ]);
+    });
+
+    it('calcula yoyDiffPct usando o mesmo mês do ano anterior mesmo fora do filtro startPeriod..endPeriod', () => {
+      const store = makeStore({ id: 's1', usesAgua: true });
+      const allData: Record<string, BillData> = {
+        'agua_2025-03': makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: 200 }) }
+        }),
+        'agua_2025-04': makeBill({
+          readings: { s1: makeReading({ reading: 50, calculatedConsumption: 0 }) }
+        }),
+        'agua_2026-03': makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: 250 }) }
+        }),
+        'agua_2026-04': makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: 180 }) }
+        }),
+        'agua_2026-05': makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: 300 }) }
+        })
+      };
+      const monthlyLists: Record<string, string[]> = {
+        'agua_2025-03': ['s1'],
+        'agua_2025-04': ['s1'],
+        'agua_2026-03': ['s1'],
+        'agua_2026-04': ['s1'],
+        'agua_2026-05': ['s1']
+      };
+      const allPeriods = ['2025-03', '2025-04', '2026-03', '2026-04', '2026-05'];
+
+      const chartData = buildStoreChartData({
+        store,
+        utility: 'agua',
+        startPeriod: '2026-03',
+        endPeriod: '2026-05',
+        allData,
+        monthlyLists,
+        allStores: [store],
+        allPeriods,
+        reportPhotos: {}
+      });
+
+      expect(chartData).toHaveLength(3);
+      // 2026-03 vs 2025-03 (fora do filtro): (250 - 200) / 200 * 100 = +25%
+      expect(chartData[0].yoyDiffPct).toBeCloseTo(25, 4);
+      // 2026-04 vs 2025-04 com consumo 0: null
+      expect(chartData[1].yoyDiffPct).toBeNull();
+      // 2026-05 sem 2025-05: null
+      expect(chartData[2].yoyDiffPct).toBeNull();
+    });
+
+    it('retorna yoyDiffPct null quando monthlyLists do tipo existe e a loja não pertence ao mês do ano anterior', () => {
+      const store = makeStore({ id: 's1', usesAgua: true });
+      const allData: Record<string, BillData> = {
+        'agua_2025-03': makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: 200 }) }
+        }),
+        'agua_2026-03': makeBill({
+          readings: { s1: makeReading({ calculatedConsumption: 260 }) }
+        })
+      };
+      const monthlyLists: Record<string, string[]> = {
+        'agua_2025-03': ['other-store'],
+        'agua_2026-03': ['s1']
+      };
+
+      const chartData = buildStoreChartData({
+        store,
+        utility: 'agua',
+        startPeriod: '2026-03',
+        endPeriod: '2026-03',
+        allData,
+        monthlyLists,
+        allStores: [store],
+        allPeriods: ['2025-03', '2026-03'],
+        reportPhotos: {}
+      });
+
+      expect(chartData).toHaveLength(1);
+      expect(chartData[0].yoyDiffPct).toBeNull();
+    });
   });
 });

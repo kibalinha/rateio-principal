@@ -102,6 +102,22 @@ describe('Excellence audit upgrades', () => {
     expect(result.totalConsumption).toBe(140);
   });
 
+  it('counts new meter consumption when installed at zero (newMeterInitialReading: 0)', () => {
+    const result = calculateCompositeMeterConsumption({
+      prevReading: 1000,
+      oldMeterFinalReading: 1040,
+      newMeterInitialReading: 0,
+      newMeterCurrentReading: 55,
+      oldConstant: 2,
+      newConstant: 1.5
+    });
+    expect(result.oldSegmentDiff).toBe(40);
+    expect(result.newSegmentDiff).toBe(55);
+    expect(result.oldSegmentConsumption).toBe(80);
+    expect(result.newSegmentConsumption).toBe(82.5);
+    expect(result.totalConsumption).toBe(162.5);
+  });
+
   it('calculates moving average and YoY variation', () => {
     expect(calculateMovingAverage([100, 120, 140, 160], 3)).toBe(140);
     expect(calculateMovingAverage([], 3)).toBeNull();

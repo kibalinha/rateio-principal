@@ -255,6 +255,14 @@ import { ClosingApprovalRecord } from '../services/closing-approval.service';
                 </div>
               </div>
 
+              @if (checklist.reconciliation?.needsAdjustmentLine) {
+                <div class="mt-2 text-[11px] font-semibold text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 p-2 rounded-lg">
+                  ⚖️ Ajuste de arredondamento sugerido (Administração):
+                  <strong class="font-mono">{{ checklist.reconciliation.suggestedAdminAdjustment | currency:'BRL' }}</strong>
+                  ({{ checklist.reconciliation.diffCents }} centavo(s))
+                </div>
+              }
+
               @if (utilityType === 'gas') {
                 <div class="mt-2 text-[11px] text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 p-2 rounded-lg">
                   🔥 <strong>Gás 100% Rateável:</strong> 
@@ -295,6 +303,96 @@ import { ClosingApprovalRecord } from '../services/closing-approval.service';
               }
             </div>
 
+            <!-- PILAR 6: EVIDÊNCIA OBRIGATÓRIA EM VARIAÇÕES (±%) -->
+            <div class="p-4 rounded-2xl border transition-all"
+                 [class]="checklist.evidence?.required && !checklist.evidence?.passed
+                   ? 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-800/70'
+                   : (checklist.evidence?.missingCount ?? 0) > 0
+                     ? 'bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-800/70'
+                     : 'bg-white dark:bg-slate-900 border-emerald-300 dark:border-emerald-800/70'">
+              <div class="flex items-start justify-between gap-2 mb-2 flex-wrap">
+                <div class="flex items-center gap-2">
+                  <span class="text-lg">
+                    {{ (checklist.evidence?.missingCount ?? 0) === 0 ? '✅' : (checklist.evidence?.required ? '🚫' : '📎') }}
+                  </span>
+                  <div>
+                    <strong class="text-sm font-bold text-slate-900 dark:text-white">
+                      6. Evidência Obrigatória em Variações (±{{ checklist.evidence?.thresholdPct ?? 30 }}%)
+                    </strong>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                      Exige foto ou justificativa nas lojas fora de ±{{ checklist.evidence?.thresholdPct ?? 30 }}% antes de congelar o mês.
+                    </p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="px-2.5 py-1 rounded-full text-xs font-black uppercase font-mono"
+                        [class]="(checklist.evidence?.missingCount ?? 0) === 0
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                          : (checklist.evidence?.required
+                            ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                            : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300')">
+                    {{ (checklist.evidence?.missingCount ?? 0) === 0 ? '✓ Zero Pendências' : (checklist.evidence?.missingCount ?? 0) + ' Sem Evidência' }}
+                  </span>
+                  <button type="button"
+                    (click)="toggleRequireEvidence.emit(!requireEvidenceForHighVariation)"
+                    [disabled]="!canConfigure || isLocked"
+                    [attr.aria-pressed]="requireEvidenceForHighVariation"
+                    [title]="!canConfigure
+                      ? 'Apenas administradores podem alterar a política de evidência obrigatória'
+                      : (isLocked
+                        ? 'Mês congelado: reabra o mês para alterar esta política'
+                        : (requireEvidenceForHighVariation ? 'Desativar bloqueio por evidência obrigatória' : 'Ativar bloqueio por evidência obrigatória'))"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                    [class]="requireEvidenceForHighVariation
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'">
+                    {{ requireEvidenceForHighVariation ? 'Obrigatório: ON' : 'Obrigatório: OFF' }}
+                  </button>
+                </div>
+              </div>
+
+              @if ((checklist.evidence?.missingCount ?? 0) > 0) {
+                <div class="mt-3 p-3 rounded-xl border space-y-2"
+                     [class]="checklist.evidence?.required
+                       ? 'bg-rose-50/80 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60'
+                       : 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60'">
+                  <span class="text-[11px] font-bold block uppercase"
+                        [class]="checklist.evidence?.required ? 'text-rose-900 dark:text-rose-200' : 'text-amber-900 dark:text-amber-200'">
+                    {{ checklist.evidence?.missingCount ?? 0 }} loja(s) fora de ±{{ checklist.evidence?.thresholdPct ?? 30 }}% sem foto e sem justificativa:
+                  </span>
+                  <div class="space-y-1.5">
+                    @for (item of (checklist.evidence?.missingList ?? []).slice(0, 5); track item.id) {
+                      <div class="p-2 bg-white dark:bg-slate-800 rounded-lg border flex items-center justify-between gap-2 text-xs"
+                           [class]="checklist.evidence?.required ? 'border-rose-200 dark:border-rose-800' : 'border-amber-200 dark:border-amber-800'">
+                        <div class="min-w-0 truncate">
+                          <span class="font-mono font-bold">{{ item.luc }}</span> • <strong>{{ item.name }}</strong>
+                          @if (item.variation !== undefined && item.variation !== null) {
+                            <span class="ml-1 font-mono font-semibold text-rose-700 dark:text-rose-300">
+                              ({{ item.variation > 0 ? '+' : '' }}{{ item.variation | number:'1.0-1' }}%)
+                            </span>
+                          }
+                        </div>
+                        <button type="button"
+                          (click)="jumpToStore.emit(item.id)"
+                          class="px-2.5 py-0.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 rounded text-[11px] font-bold cursor-pointer shrink-0">
+                          Ir
+                        </button>
+                      </div>
+                    }
+                  </div>
+                  @if ((checklist.evidence?.missingCount ?? 0) > 5) {
+                    <div class="text-[11px] opacity-80 italic">
+                      + {{ (checklist.evidence?.missingCount ?? 0) - 5 }} loja(s) adicional(is) pendente(s) de evidência.
+                    </div>
+                  }
+                </div>
+              } @else {
+                <div class="mt-2 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  ✓ 0 lojas fora de ±{{ checklist.evidence?.thresholdPct ?? 30 }}% sem foto e sem justificativa.
+                </div>
+              }
+            </div>
+
             <!-- Governança: Aprovação em 2 Níveis (Analista -> Gerência) -->
             @if (approval) {
               <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 space-y-2.5">
@@ -327,8 +425,8 @@ import { ClosingApprovalRecord } from '../services/closing-approval.service';
                     } @else {
                       <button type="button"
                               (click)="analystReview.emit()"
-                              [disabled]="isLocked"
-                              class="mt-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white font-bold cursor-pointer">
+                              [disabled]="isLocked || !canEdit"
+                              class="mt-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer">
                         Conferir como Analista
                       </button>
                     }
@@ -343,15 +441,15 @@ import { ClosingApprovalRecord } from '../services/closing-approval.service';
                     } @else {
                       <button type="button"
                               (click)="managerApprove.emit()"
-                              [disabled]="isLocked || approval.stage === 'pending'"
-                              class="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold cursor-pointer">
+                              [disabled]="isLocked || !canConfigure || approval.stage === 'pending'"
+                              class="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer">
                         Aprovar Gerência
                       </button>
                     }
                   </div>
                 </div>
 
-                @if (!isLocked && approval.stage !== 'pending') {
+                @if (!isLocked && canConfigure && approval.stage !== 'pending') {
                   <button type="button"
                           (click)="resetApproval.emit()"
                           class="text-[10px] font-semibold text-slate-500 hover:text-rose-600 underline cursor-pointer">
@@ -365,7 +463,7 @@ import { ClosingApprovalRecord } from '../services/closing-approval.service';
 
           <!-- Rodapé com Botões de Ação Executiva -->
           <div class="p-4 sm:p-5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div class="flex items-center gap-2 w-full sm:w-auto">
+            <div class="flex items-center gap-2 w-full sm:w-auto flex-wrap">
               <button type="button" 
                 (click)="exportExcel.emit()" 
                 [disabled]="isExportingExcel"
@@ -380,13 +478,25 @@ import { ClosingApprovalRecord } from '../services/closing-approval.service';
                 <span>📦</span>
                 <span>Pacote ZIP</span>
               </button>
+              <button type="button"
+                (click)="openAuditLog.emit()"
+                aria-label="Abrir log de auditoria"
+                class="flex-1 sm:flex-none px-3.5 py-2.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-bold rounded-xl text-xs transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Abrir histórico de auditoria e alterações">
+                <span>📜</span>
+                <span>Log ({{ auditLogCount }})</span>
+              </button>
             </div>
 
             <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
               @if (!isLocked) {
                 <button type="button" 
                   (click)="freezeMonth.emit()"
-                  class="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 active:scale-98 text-white font-black rounded-xl text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer">
+                  [disabled]="checklist.evidence?.required && !checklist.evidence?.passed"
+                  [title]="(checklist.evidence?.required && !checklist.evidence?.passed)
+                    ? 'Bloqueado: há ' + (checklist.evidence?.missingCount ?? 0) + ' loja(s) fora de ±' + (checklist.evidence?.thresholdPct ?? 30) + '% sem foto e sem justificativa'
+                    : 'Fechar e congelar o mês para alterações'"
+                  class="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed disabled:from-slate-500 disabled:to-slate-600 active:scale-98 text-white font-black rounded-xl text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer">
                   <span>🔒</span>
                   <span>Fechar e Congelar Mês (1 Clique)</span>
                 </button>
@@ -417,6 +527,10 @@ export class ClosingChecklistModalComponent {
   @Input() isExportingExcel = false;
   @Input() isExportingZip = false;
   @Input() approval: ClosingApprovalRecord | null = null;
+  @Input() canEdit = true;
+  @Input() canConfigure = false;
+  @Input() requireEvidenceForHighVariation = false;
+  @Input() auditLogCount = 0;
 
   @Output() closed = new EventEmitter<void>();
   @Output() filterPendingStores = new EventEmitter<void>();
@@ -431,6 +545,8 @@ export class ClosingChecklistModalComponent {
   @Output() analystReview = new EventEmitter<void>();
   @Output() managerApprove = new EventEmitter<void>();
   @Output() resetApproval = new EventEmitter<void>();
+  @Output() toggleRequireEvidence = new EventEmitter<boolean>();
+  @Output() openAuditLog = new EventEmitter<void>();
 
   onClose() {
     this.closed.emit();

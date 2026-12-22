@@ -223,6 +223,30 @@ import {
                            </div>
                         </div>
 
+                        @if (canEdit) {
+                          @if (item.decimalTypoSuggestion; as typo) {
+                            <div class="mb-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-2.5 text-xs shadow-2xs"
+                                 role="alert">
+                              <div class="min-w-0 flex-1 space-y-0.5">
+                                <div class="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1">
+                                  <span aria-hidden="true">⚡</span>
+                                  <span>Possível erro decimal (10×)</span>
+                                </div>
+                                <p class="text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+                                  {{ typo.reason }}
+                                </p>
+                              </div>
+                              <button type="button"
+                                (click)="applyDecimalTypo.emit({ storeId: item.storeId, suggestedReading: typo.suggestedReading })"
+                                [title]="typo.reason"
+                                [attr.aria-label]="'Aplicar leitura sugerida ' + typo.suggestedReading + ' para ' + item.storeName"
+                                class="shrink-0 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 text-white font-bold text-[11px] font-mono tabular-nums cursor-pointer shadow-xs transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+                                Aplicar {{ typo.suggestedReading }}
+                              </button>
+                            </div>
+                          }
+                        }
+
                         @if (item.isJustified) {
                           <div class="mb-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex items-center justify-between text-xs">
                             <div class="flex items-center gap-2">
@@ -389,9 +413,19 @@ import {
                            </div>
 
                            @if (canEdit) {
-                             <button type="button" (click)="openNoteEditor.emit({ storeId: item.storeId, currentNote: item.note })" class="text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 text-xs font-semibold underline cursor-pointer">
-                               {{ item.note ? 'Editar nota' : '+ Observação' }}
-                             </button>
+                             <div class="flex items-center gap-2 shrink-0">
+                               <button type="button"
+                                 (click)="openMeterSwap.emit(item)"
+                                 title="Registrar troca de medidor no meio do mês"
+                                 [attr.aria-label]="'Registrar troca de medidor da loja ' + item.storeName"
+                                 class="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+                                 <span aria-hidden="true">🔄</span>
+                                 <span>Troca Medidor</span>
+                               </button>
+                               <button type="button" (click)="openNoteEditor.emit({ storeId: item.storeId, currentNote: item.note })" class="text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 text-xs font-semibold underline cursor-pointer">
+                                 {{ item.note ? 'Editar nota' : '+ Observação' }}
+                               </button>
+                             </div>
                            }
                         </div>
 
@@ -553,6 +587,8 @@ export class BillMobileCardsComponent {
   @Output() deletePhoto = new EventEmitter<PhotoDeleteEvent>();
   @Output() resetStatusFilter = new EventEmitter<void>();
   @Output() resetFilters = new EventEmitter<void>();
+  @Output() applyDecimalTypo = new EventEmitter<{ storeId: string; suggestedReading: number }>();
+  @Output() openMeterSwap = new EventEmitter<BillTableRow>();
 
   isHighVar(item: BillTableRow): boolean {
     return isBillRowHighVariation(item, {

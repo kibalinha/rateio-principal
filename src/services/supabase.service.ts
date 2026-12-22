@@ -140,14 +140,61 @@ CREATE TABLE IF NOT EXISTS public.ocr_feedbacks (
   confirmed_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 5b. Tabelas de Governança, Auditoria e Configurações Multi-Usuário
+CREATE TABLE IF NOT EXISTS public.rateio_audit_logs (
+  id TEXT PRIMARY KEY,
+  timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  utility_type TEXT NOT NULL,
+  month TEXT NOT NULL,
+  store_id TEXT,
+  luc TEXT,
+  field TEXT,
+  previous_value JSONB,
+  new_value JSONB,
+  reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_rateio_audit_logs_utility_month
+  ON public.rateio_audit_logs (utility_type, month, timestamp DESC);
+
+CREATE INDEX IF NOT EXISTS idx_rateio_audit_logs_store_id
+  ON public.rateio_audit_logs (store_id);
+
+CREATE TABLE IF NOT EXISTS public.rateio_closing_approvals (
+  id TEXT PRIMARY KEY,
+  utility_type TEXT NOT NULL,
+  month TEXT NOT NULL,
+  stage TEXT NOT NULL DEFAULT 'pending',
+  analyst_reviewed_by TEXT,
+  analyst_reviewed_at TIMESTAMPTZ,
+  manager_approved_by TEXT,
+  manager_approved_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.rateio_variation_configs (
+  utility_type TEXT PRIMARY KEY,
+  threshold_pct INTEGER NOT NULL DEFAULT 30,
+  require_evidence_for_high_variation BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 6. Habilitar Row Level Security (RLS) com Acesso Aberto para a Chave Publicada
 ALTER TABLE public.stores ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bills ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.meter_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sync_queue ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ocr_feedbacks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rateio_audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rateio_closing_approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rateio_variation_configs ENABLE ROW LEVEL SECURITY;
 
 -- Políticas de Leitura e Escrita Públicas (Chave Publishable / Anônima)
+-- Para restringir a usuários autenticados (Supabase Auth), troque USING (true) WITH CHECK (true)
+-- por: TO authenticated USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL)
 DROP POLICY IF EXISTS "Public access for stores" ON public.stores;
 CREATE POLICY "Public access for stores" ON public.stores FOR ALL USING (true) WITH CHECK (true);
 
@@ -163,10 +210,55 @@ CREATE POLICY "Public access for sync_queue" ON public.sync_queue FOR ALL USING 
 DROP POLICY IF EXISTS "Public access for ocr_feedbacks" ON public.ocr_feedbacks;
 CREATE POLICY "Public access for ocr_feedbacks" ON public.ocr_feedbacks FOR ALL USING (true) WITH CHECK (true);
 
--- 6. Habilitar Realtime nas Tabelas
-ALTER PUBLICATION supabase_realtime ADD TABLE public.stores;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.bills;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.meter_photos;
+DROP POLICY IF EXISTS "Public access for rateio_audit_logs" ON public.rateio_audit_logs;
+DROP POLICY IF EXISTS "Public select for rateio_audit_logs" ON public.rateio_audit_logs;
+CREATE POLICY "Public select for rateio_audit_logs" ON public.rateio_audit_logs FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Public insert for rateio_audit_logs" ON public.rateio_audit_logs;
+CREATE POLICY "Public insert for rateio_audit_logs" ON public.rateio_audit_logs FOR INSERT WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public access for rateio_closing_approvals" ON public.rateio_closing_approvals;
+CREATE POLICY "Public access for rateio_closing_approvals" ON public.rateio_closing_approvals FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public access for rateio_variation_configs" ON public.rateio_variation_configs;
+CREATE POLICY "Public access for rateio_variation_configs" ON public.rateio_variation_configs FOR ALL USING (true) WITH CHECK (true);
+
+-- 6. Habilitar Realtime nas Tabelas (idempotente)
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.stores;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.bills;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.meter_photos;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.rateio_audit_logs;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.rateio_closing_approvals;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.rateio_variation_configs;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- 7. Criar Bucket de Armazenamento de Fotos no Supabase Storage (meter-photos)
 INSERT INTO storage.buckets (id, name, public) 
@@ -1024,6 +1116,189 @@ FOR ALL USING (bucket_id = 'meter-photos') WITH CHECK (bucket_id = 'meter-photos
       return null;
     } catch {
       return null;
+    }
+  }
+
+  private isGovernanceMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+    if (!error) return false;
+    const code = error.code;
+    const msg = error.message || '';
+    return (
+      code === 'PGRST205' ||
+      code === '42P01' ||
+      msg.includes('Could not find the table') ||
+      msg.includes('schema cache') ||
+      msg.includes('does not exist')
+    );
+  }
+
+  /**
+   * Busca logs de auditoria no Supabase (opcionalmente filtrados por utilidade e mês).
+   * Retorna null graciosamente caso a tabela ainda não exista ou haja falha de rede.
+   */
+  async fetchAuditLogs(utilityType?: string, month?: string): Promise<any[] | null> {
+    try {
+      const client = this.getClient();
+      let query = client
+        .from('rateio_audit_logs')
+        .select('*')
+        .order('timestamp', { ascending: false })
+        .limit(500);
+
+      if (utilityType) {
+        query = query.eq('utility_type', utilityType);
+      }
+      if (month) {
+        query = query.eq('month', month);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao buscar logs de auditoria no Supabase:', error);
+        }
+        return null;
+      }
+
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Insere (de forma idempotente e append-only, sem UPDATE) um registro de auditoria no Supabase.
+   */
+  async insertAuditLog(entry: Record<string, unknown>): Promise<boolean> {
+    try {
+      const client = this.getClient();
+      const { error } = await client
+        .from('rateio_audit_logs')
+        .upsert(entry, { onConflict: 'id', ignoreDuplicates: true });
+
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao salvar log de auditoria no Supabase:', error);
+        }
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Busca aprovações de fechamento em 2 níveis armazenadas no Supabase.
+   */
+  async fetchClosingApprovals(): Promise<any[] | null> {
+    try {
+      const client = this.getClient();
+      const { data, error } = await client
+        .from('rateio_closing_approvals')
+        .select('*');
+
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao buscar aprovações de fechamento no Supabase:', error);
+        }
+        return null;
+      }
+
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Salva ou atualiza uma aprovação de fechamento em 2 níveis no Supabase.
+   */
+  async upsertClosingApproval(record: Record<string, unknown>): Promise<boolean> {
+    try {
+      const client = this.getClient();
+      const { error } = await client
+        .from('rateio_closing_approvals')
+        .upsert(record, { onConflict: 'id' });
+
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao salvar aprovação de fechamento no Supabase:', error);
+        }
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Remove uma aprovação de fechamento no Supabase (ao reiniciar aprovação do mês).
+   */
+  async deleteClosingApproval(utilityType: string, month: string): Promise<boolean> {
+    try {
+      const client = this.getClient();
+      const id = `${utilityType}:${month}`;
+      const { error } = await client
+        .from('rateio_closing_approvals')
+        .delete()
+        .eq('id', id);
+
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao excluir aprovação de fechamento no Supabase:', error);
+        }
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Busca configurações de limiar de variação e exigência de evidência no Supabase.
+   */
+  async fetchVariationConfigs(): Promise<any[] | null> {
+    try {
+      const client = this.getClient();
+      const { data, error } = await client
+        .from('rateio_variation_configs')
+        .select('*');
+
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao buscar configurações de variação no Supabase:', error);
+        }
+        return null;
+      }
+
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Salva ou atualiza a configuração de variação de uma utilidade no Supabase.
+   */
+  async upsertVariationConfig(config: Record<string, unknown>): Promise<boolean> {
+    try {
+      const client = this.getClient();
+      const { error } = await client
+        .from('rateio_variation_configs')
+        .upsert(config, { onConflict: 'utility_type' });
+
+      if (error) {
+        if (!this.isGovernanceMissingTableError(error)) {
+          console.warn('Erro ao salvar configuração de variação no Supabase:', error);
+        }
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 

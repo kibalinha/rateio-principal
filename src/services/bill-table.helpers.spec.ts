@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import * as XLSX from 'xlsx';
 import { ApportionmentEngineService } from './apportionment-engine.service';
+import { ReportExportService } from './report-export.service';
 import {
   applySpreadsheetPasteToReadings,
   buildBillTableRows,
@@ -425,5 +427,339 @@ describe('bill-table.helpers', () => {
     });
 
     expect(filtered.map(r => r.storeId)).toEqual(['s2', 's4']);
+  });
+
+  it('preenche decimalTypoSuggestion para leitura 10x maior e retorna null quando confirmada ou normal', () => {
+    const prevReadings = new Map([
+      ['s1', { reading: 1500, consumption: 10, month: '2026-10' }],
+      ['s2', { reading: 1500, consumption: 10, month: '2026-10' }]
+    ]);
+
+    const typoReadings = new Map<string, StoreReading>([
+      ['s1', { reading: 15100, constant: 1, adjustment: 1, calculatedConsumption: 0 }], // 10x maior (1510 -> 15100)
+      ['s2', { reading: 15100, constant: 1, adjustment: 1, calculatedConsumption: 0, anomalyConfirmed: true }]
+    ]);
+
+    const rows = buildBillTableRows({
+      stores,
+      utilityType: 'agua',
+      unitPrice: 10,
+      readingsMap: typoReadings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+
+    expect(rows[0].decimalTypoSuggestion).toEqual(
+      expect.objectContaining({
+        factor: 'divide_10',
+        suggestedReading: 1510,
+        suggestedConsumption: 10
+      })
+    );
+    expect(rows[1].decimalTypoSuggestion).toBeNull();
+
+    // Normal reading -> null; virtual override -> null; rollover -> null
+    const normalReadings = new Map<string, StoreReading>([
+      ['s1', { reading: 1512, constant: 1, adjustment: 1, calculatedConsumption: 0 }],
+      ['s2', { reading: 15100, constant: 1, adjustment: 1, virtual: 10, calculatedConsumption: 10 }]
+    ]);
+
+    const normalRows = buildBillTableRows({
+      stores,
+      utilityType: 'agua',
+      unitPrice: 10,
+      readingsMap: normalReadings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+
+    expect(normalRows[0].decimalTypoSuggestion).toBeNull();
+    expect(normalRows[1].decimalTypoSuggestion).toBeNull();
+  });
+
+  it('preenche diffAmount, diffCents, needsAdjustmentLine e suggestedAdminAdjustment na reconciliação do checklist', () => {
+    const readings = new Map<string, StoreReading>([
+      ['s1', { reading: 110, constant: 1, adjustment: 1, calculatedConsumption: 0 }],
+      ['s2', { reading: 210, constant: 1, adjustment: 1, calculatedConsumption: 0 }]
+    ]);
+    const prevReadings = new Map([
+      ['s1', { reading: 100, consumption: 10, cost: 100, month: '2026-10' }],
+      ['s2', { reading: 200, consumption: 10, cost: 100, month: '2026-10' }]
+    ]);
+    const rows = buildBillTableRows({
+      stores,
+      utilityType: 'agua',
+      unitPrice: 33.333,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+    const prevAudit = computePrevMonthAudit(rows);
+
+    const withResidual = computeClosingChecklist({
+      tableData: rows,
+      prevAudit,
+      totalBillAmount: 1000,
+      totalDistributedCost: 333.33,
+      airConditioningCost: 333.33,
+      commonAreaCost: 333.32,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null
+    });
+
+    expect(withResidual.reconciliation.diffAmount).toBe(0.02);
+    expect(withResidual.reconciliation.diffCents).toBe(2);
+    expect(withResidual.reconciliation.needsAdjustmentLine).toBe(true);
+    expect(withResidual.reconciliation.suggestedAdminAdjustment).toBe(0.02);
+    expect(withResidual.reconciliation.passed).toBe(true);
+
+    const exact = computeClosingChecklist({
+      tableData: rows,
+      prevAudit,
+      totalBillAmount: 1000,
+      totalDistributedCost: 333.33,
+      airConditioningCost: 333.33,
+      commonAreaCost: 333.34,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null
+    });
+
+    expect(exact.reconciliation.diffAmount).toBe(0);
+    expect(exact.reconciliation.diffCents).toBe(0);
+    expect(exact.reconciliation.needsAdjustmentLine).toBe(false);
+    expect(exact.reconciliation.suggestedAdminAdjustment).toBe(0);
+  });
+
+  it('bloqueia canFreeze quando requireEvidenceForHighVariation é true e há loja com alta variação sem foto nem justificativa', () => {
+    const readings = new Map<string, StoreReading>([
+      // s1: 100 -> 150 (+50%), sem foto e sem justificativa (costDiff = 50)
+      ['s1', { reading: 250, constant: 1, adjustment: 1, calculatedConsumption: 0 }],
+      // s2: 100 -> 110 (+10%), variação normal
+      ['s2', { reading: 210, constant: 1, adjustment: 1, calculatedConsumption: 0 }]
+    ]);
+    const prevReadings = new Map([
+      ['s1', { reading: 100, consumption: 100, cost: 100, month: '2026-10' }],
+      ['s2', { reading: 100, consumption: 100, cost: 100, month: '2026-10' }]
+    ]);
+
+    const rowsWithoutEvidence = buildBillTableRows({
+      stores,
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+    const prevAudit = computePrevMonthAudit(rowsWithoutEvidence);
+
+    // Opcional (false): evidence.passed = true e canFreeze = true, mas missingCount ainda é visível
+    const optionalCheck = computeClosingChecklist({
+      tableData: rowsWithoutEvidence,
+      prevAudit,
+      totalBillAmount: 260,
+      totalDistributedCost: 260,
+      airConditioningCost: 0,
+      commonAreaCost: 0,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null,
+      requireEvidenceForHighVariation: false
+    });
+    expect(optionalCheck.evidence.required).toBe(false);
+    expect(optionalCheck.evidence.missingCount).toBe(1);
+    expect(optionalCheck.evidence.missingList[0]).toEqual({
+      id: 's1',
+      luc: 'L-101',
+      name: 'Zara',
+      variation: 50,
+      costDiff: 50
+    });
+    expect(optionalCheck.evidence.passed).toBe(true);
+    expect(optionalCheck.canFreeze).toBe(true);
+
+    // Obrigatório (true): bloqueia canFreeze e allPassed
+    const requiredCheck = computeClosingChecklist({
+      tableData: rowsWithoutEvidence,
+      prevAudit,
+      totalBillAmount: 260,
+      totalDistributedCost: 260,
+      airConditioningCost: 0,
+      commonAreaCost: 0,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: true,
+      lockedAt: '2026-11-10T10:00:00.000Z',
+      lockedBy: 'auditor',
+      requireEvidenceForHighVariation: true
+    });
+    expect(requiredCheck.evidence.required).toBe(true);
+    expect(requiredCheck.evidence.missingCount).toBe(1);
+    expect(requiredCheck.evidence.passed).toBe(false);
+    expect(requiredCheck.canFreeze).toBe(false);
+    expect(requiredCheck.allPassed).toBe(false);
+
+    // Com piso de impacto financeiro acima do delta (R$ 50 < R$ 100), não exige evidência
+    const minImpactCheck = computeClosingChecklist({
+      tableData: rowsWithoutEvidence,
+      prevAudit,
+      totalBillAmount: 260,
+      totalDistributedCost: 260,
+      airConditioningCost: 0,
+      commonAreaCost: 0,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null,
+      highVariationThresholdPct: 30,
+      highVariationMinCostImpact: 100,
+      requireEvidenceForHighVariation: true
+    });
+    expect(minImpactCheck.evidence.missingCount).toBe(0);
+    expect(minImpactCheck.evidence.passed).toBe(true);
+    expect(minImpactCheck.canFreeze).toBe(true);
+
+    // Com foto anexada -> libera canFreeze
+    const rowsWithPhoto = buildBillTableRows({
+      stores,
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: readings,
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {
+        s1: {
+          id: 'luz_2026-11_s1',
+          type: 'luz',
+          month: '2026-11',
+          storeId: 's1',
+          storeName: 'Zara',
+          luc: 'L-101',
+          readingValue: 250,
+          photoDataUrl: 'data:image/jpeg;base64,OK',
+          capturedAt: '2026-11-10T10:00:00.000Z'
+        }
+      },
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+    const photoCheck = computeClosingChecklist({
+      tableData: rowsWithPhoto,
+      prevAudit: computePrevMonthAudit(rowsWithPhoto),
+      totalBillAmount: 260,
+      totalDistributedCost: 260,
+      airConditioningCost: 0,
+      commonAreaCost: 0,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null,
+      requireEvidenceForHighVariation: true
+    });
+    expect(photoCheck.evidence.missingCount).toBe(0);
+    expect(photoCheck.evidence.passed).toBe(true);
+    expect(photoCheck.canFreeze).toBe(true);
+
+    // Com justificativa (sem foto) -> libera canFreeze
+    const rowsWithJustify = buildBillTableRows({
+      stores,
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: new Map<string, StoreReading>([
+        ['s1', { reading: 250, constant: 1, adjustment: 1, calculatedConsumption: 0, isJustified: true, note: 'Aumento sazonal' }],
+        ['s2', { reading: 210, constant: 1, adjustment: 1, calculatedConsumption: 0 }]
+      ]),
+      prevReadings,
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+    const justifyCheck = computeClosingChecklist({
+      tableData: rowsWithJustify,
+      prevAudit: computePrevMonthAudit(rowsWithJustify),
+      totalBillAmount: 260,
+      totalDistributedCost: 260,
+      airConditioningCost: 0,
+      commonAreaCost: 0,
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      isLocked: false,
+      lockedAt: null,
+      lockedBy: null,
+      requireEvidenceForHighVariation: true
+    });
+    expect(justifyCheck.evidence.missingCount).toBe(0);
+    expect(justifyCheck.evidence.passed).toBe(true);
+    expect(justifyCheck.canFreeze).toBe(true);
+  });
+
+  it('adiciona linha de Ajuste de Arredondamento (Administração) no resumo Excel apenas quando há resíduo de centavos', () => {
+    const exportService = new ReportExportService();
+    const baseOptions = {
+      utilityType: 'agua' as const,
+      utilityLabel: 'Agua',
+      unit: 'm³',
+      month: '2026-11',
+      unitPrice: 10,
+      totalBill: 1000,
+      totalConsumption: 100,
+      totalDistributedCost: 333.33,
+      totalStoreConsumption: 33.333,
+      airConditioningConsumption: 33.333,
+      airConditioningCost: 333.33,
+      commonAreaConsumption: 33.334,
+      commonAreaCost: 333.32,
+      costItems: [{ id: 'w1', name: 'Valor conta', value: 1000 }],
+      consumptionInput: { total: 100 },
+      tableData: []
+    };
+
+    const wbWithResidual = exportService.buildCalculatorWorkbook(baseOptions);
+    const summaryWithResidual = XLSX.utils.sheet_to_json<Record<string, any>>(wbWithResidual.Sheets['Resumo Concessionária']);
+    const adjustmentRow = summaryWithResidual.find(r => r['Parâmetro da Fatura'] === 'Ajuste de Arredondamento (Administração)');
+    expect(adjustmentRow).toBeDefined();
+    expect(adjustmentRow?.['Valor']).toBe(0.02);
+
+    const wbExact = exportService.buildCalculatorWorkbook({
+      ...baseOptions,
+      commonAreaCost: 333.34
+    });
+    const summaryExact = XLSX.utils.sheet_to_json<Record<string, any>>(wbExact.Sheets['Resumo Concessionária']);
+    const exactAdjustmentRow = summaryExact.find(r => r['Parâmetro da Fatura'] === 'Ajuste de Arredondamento (Administração)');
+    expect(exactAdjustmentRow).toBeUndefined();
   });
 });

@@ -13,6 +13,8 @@ export interface MonthlyChartItem {
   hasData: boolean;
   diffFromAvgPct: number;
   momDiffPct: number | null;
+  movingAvg3m?: number | null;
+  yoyDiffPct?: number | null;
   alertLevel: AlertSeverity;
   photo?: MeterPhotoRecord | null;
 }

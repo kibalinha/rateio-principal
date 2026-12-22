@@ -495,6 +495,15 @@ export interface FieldStatsSummary {
 
               <div class="flex items-center gap-2 flex-wrap">
                 <button type="button"
+                  (click)="openHighVariationReview.emit()"
+                  [disabled]="(fieldStats.highVariation ?? 0) === 0"
+                  class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+                  [title]="'Revisar 1 a 1 as lojas com variação acima de ±' + highVariationThresholdPct + '%'">
+                  <span>🔍</span>
+                  <span>Revisar 1 a 1</span>
+                </button>
+
+                <button type="button"
                   (click)="copyExecutiveSummary.emit()"
                   class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs shadow-2xs transition-all cursor-pointer flex items-center gap-1"
                   title="Copiar resumo executivo de fechamento (e-mail / WhatsApp)">
@@ -611,6 +620,7 @@ export class BillFieldControlsComponent {
   @Output() highVariationMinCostImpactChange = new EventEmitter<number>();
   @Output() highVariationOnlyUnjustifiedChange = new EventEmitter<boolean>();
   @Output() copyExecutiveSummary = new EventEmitter<void>();
+  @Output() openHighVariationReview = new EventEmitter<void>();
   @Output() openAiPreAudit = new EventEmitter<void>();
   @Output() openPrevMonthAudit = new EventEmitter<void>();
   @Output() mobileViewModeChange = new EventEmitter<'cards' | 'step'>();

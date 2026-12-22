@@ -10,7 +10,13 @@ import {
   StoreStatusFilter,
   UtilityType
 } from '../models';
-import { evaluateAlertSeverity, parsePtBrNumber, roundCurrency } from './apportionment-engine.service';
+import {
+  calculateMovingAverage,
+  calculateYoYVariationPct,
+  evaluateAlertSeverity,
+  parsePtBrNumber,
+  roundCurrency
+} from './apportionment-engine.service';
 import { normalizeContract, normalizeLuc, normalizeStoreName } from './store.service';
 
 export type ReportStoreReading = StoreReading & { consumption?: number };
@@ -508,6 +514,34 @@ export function buildStoreChartData(params: BuildStoreChartDataParams): MonthlyC
       momDiffPct = ((item.consumption - rawList[idx - 1].consumption) / rawList[idx - 1].consumption) * 100;
     }
 
+    const movingAvg3m = idx === 0
+      ? null
+      : calculateMovingAverage(
+          rawList.slice(Math.max(0, idx - 3), idx).map(r => r.consumption),
+          3
+        );
+
+    let yoyDiffPct: number | null = null;
+    const periodParts = item.key.split('-');
+    if (periodParts.length === 2 && /^\d{4}$/.test(periodParts[0]) && /^\d{2}$/.test(periodParts[1])) {
+      const year = parseInt(periodParts[0], 10);
+      const mm = periodParts[1];
+      const prevYearPeriod = `${year - 1}-${mm}`;
+      const prevYearReading = resolveStoreReadingForMonth(
+        utility,
+        prevYearPeriod,
+        store,
+        allData,
+        monthlyLists,
+        hasAnyMonthlyListsForType,
+        allStores
+      );
+      const prevYearCons = extractReadingConsumption(prevYearReading);
+      if (prevYearCons !== null && prevYearCons > 0) {
+        yoyDiffPct = calculateYoYVariationPct(item.consumption, prevYearCons);
+      }
+    }
+
     let alertLevel: 'critical' | 'warning' | 'normal' = 'normal';
     if (item.consumption > 0) {
       alertLevel = evaluateAlertSeverity(diffFromAvgPct, momDiffPct);
@@ -517,6 +551,8 @@ export function buildStoreChartData(params: BuildStoreChartDataParams): MonthlyC
       ...item,
       diffFromAvgPct,
       momDiffPct,
+      movingAvg3m,
+      yoyDiffPct,
       alertLevel
     };
   });

@@ -5,6 +5,8 @@ import { FormsModule } from '@angular/forms';
 import { BillOcrPhotoFacade } from '../services/bill-ocr-photo.facade';
 import { BillExportFacade } from '../services/bill-export.facade';
 import { BillGovernanceFacade } from '../services/bill-governance.facade';
+import { BillImportFacade } from '../services/bill-import.facade';
+import { BillReadingActionsFacade } from '../services/bill-reading-actions.facade';
 import { BillCalculatorFacade } from '../services/bill-calculator.facade';
 import { AnomalyModalData, ExcelImportRowPreview } from '../models';
 
@@ -27,13 +29,23 @@ import { BillUtilityConfigComponent } from './bill-utility-config.component';
 import { BillFieldControlsComponent } from './bill-field-controls.component';
 import { BillNoteModalComponent } from './bill-note-modal.component';
 import { AiPreAuditModalComponent } from './ai-pre-audit-modal.component';
+import { MeterSwapModalComponent } from './meter-swap-modal.component';
+import { AuditLogModalComponent } from './audit-log-modal.component';
+import { HighVariationReviewModalComponent } from './high-variation-review-modal.component';
 
 export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent };
 
 @Component({
   selector: 'app-bill-calculator',
   standalone: true,
-  providers: [BillOcrPhotoFacade, BillExportFacade, BillGovernanceFacade, BillCalculatorFacade],
+  providers: [
+    BillOcrPhotoFacade,
+    BillExportFacade,
+    BillGovernanceFacade,
+    BillImportFacade,
+    BillReadingActionsFacade,
+    BillCalculatorFacade
+  ],
   imports: [
     CommonModule,
     FormsModule,
@@ -55,7 +67,10 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
     BillTopBarComponent,
     BillUtilityConfigComponent,
     BillFieldControlsComponent,
-    BillNoteModalComponent
+    BillNoteModalComponent,
+    MeterSwapModalComponent,
+    AuditLogModalComponent,
+    HighVariationReviewModalComponent
   ],
   template: `
     <div class="space-y-6 pb-20 md:pb-0">
@@ -86,6 +101,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [hasTableRows]="facade.tableData().length > 0"
         [canClearMonth]="facade.activeStores().length > 0 || facade.totalBillAmount() > 0 || facade.totalConsumption() > 0 || facade.dataLoaded()"
         [activeStoresCount]="facade.activeStores().length"
+        [auditLogCount]="facade.auditLogCount()"
         (previousMonth)="facade.goToPreviousMonth()"
         (nextMonth)="facade.goToNextMonth()"
         (currentMonthClick)="facade.goToCurrentMonth()"
@@ -95,6 +111,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (openOcrQuality)="facade.showOcrQuality.set(true)"
         (openBatchOcr)="facade.openBatchOcrModal()"
         (openClosingChecklist)="facade.openClosingChecklist()"
+        (openAuditLog)="facade.openAuditLogModal()"
         (unfreezeMonth)="facade.unfreezeMonth()"
         (exportExcel)="facade.exportToExcel()"
         (exportControladoria)="facade.exportControladoria()"
@@ -188,6 +205,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
               (highVariationMinCostImpactChange)="facade.highVariationMinCostImpact.set($event)"
               (highVariationOnlyUnjustifiedChange)="facade.highVariationOnlyUnjustified.set($event)"
               (copyExecutiveSummary)="facade.copyExecutiveClosingSummary()"
+              (openHighVariationReview)="facade.openHighVariationReviewModal()"
               (openAiPreAudit)="facade.openAiPreAudit()"
               (openPrevMonthAudit)="facade.showPrevMonthAuditModal.set(true)"
               (mobileViewModeChange)="facade.mobileViewMode.set($event)"
@@ -233,6 +251,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
                 (runOcr)="facade.runOcrOnPhoto($event)"
                 (deletePhoto)="facade.confirmDeletePhoto($event.storeId, $event.storeName)"
                 (photoCaptured)="facade.onPhotoCaptured($event.event, $event.storeId, $event.storeName, $event.luc, $event.currentReading)"
+                (applyDecimalTypo)="facade.applyDecimalTypoFix($event.storeId, $event.suggestedReading)"
+                (openMeterSwap)="facade.openMeterSwapModal($event)"
                 (resetStatusFilter)="facade.statusFilter.set('all')"
               />
             }
@@ -276,6 +296,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
                   (runOcr)="facade.runOcrOnPhoto($event)"
                   (photoCaptured)="facade.onPhotoCaptured($event.event, $event.storeId, $event.storeName, $event.luc, $event.currentReading)"
                   (deletePhoto)="facade.confirmDeletePhoto($event.storeId, $event.storeName)"
+                  (applyDecimalTypo)="facade.applyDecimalTypoFix($event.storeId, $event.suggestedReading)"
+                  (openMeterSwap)="facade.openMeterSwapModal($event)"
                   (resetStatusFilter)="facade.statusFilter.set('all')"
                   (resetFilters)="facade.statusFilter.set('all'); facade.searchQuery.set('')"
                 />
@@ -348,6 +370,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
             [excludedSapCount]="facade.excludedSapCount()"
             [acConsumptionFormatted]="facade.formatPtBr(facade.currentACConsumption())"
             [canConfigure]="facade.canConfigure()"
+            [reconciliationBalance]="facade.reconciliationBalance()"
             (acInput)="facade.onAcInput($event)"
             (acBlur)="facade.onAcBlur($event)"
           />
@@ -444,6 +467,10 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [isExportingExcel]="facade.isExportingExcel()"
         [isExportingZip]="facade.isExportingZip()"
         [approval]="facade.closingApproval()"
+        [canConfigure]="facade.authService.canConfigureBill()"
+        [canEdit]="facade.canEdit()"
+        [requireEvidenceForHighVariation]="facade.requireEvidenceForHighVariation()"
+        [auditLogCount]="facade.auditLogCount()"
         (closed)="facade.closeClosingChecklist()"
         (filterPendingStores)="facade.statusFilter.set('pending'); facade.mobileViewMode.set('cards'); facade.closeClosingChecklist()"
         (confirmAnomaly)="facade.confirmAnomaly($event)"
@@ -459,6 +486,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (analystReview)="facade.markAnalystReviewed()"
         (managerApprove)="facade.markManagerApproved()"
         (resetApproval)="facade.resetClosingApproval()"
+        (toggleRequireEvidence)="facade.setRequireEvidenceForHighVariation($event)"
+        (openAuditLog)="facade.openAuditLogModal()"
       />
 
       <app-ai-pre-audit-modal
@@ -470,6 +499,42 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (close)="facade.closeAiPreAudit()"
         (rerun)="facade.runAiPreAudit()"
         (justifyStore)="facade.justifyStoreFromAiPreAudit($event)"
+      />
+
+      <app-high-variation-review-modal
+        [isOpen]="facade.showHighVariationReviewModal()"
+        [rows]="facade.highVariationRows()"
+        [unit]="facade.getUnit()"
+        [utilityType]="facade.utilityType()"
+        [selectedMonth]="facade.selectedMonth()"
+        [thresholdPct]="facade.highVariationThresholdPct()"
+        [canEdit]="facade.canEdit()"
+        [meterPhotos]="facade.meterPhotos()"
+        (close)="facade.closeHighVariationReviewModal()"
+        (justifyStore)="facade.openQuickJustifyModal($event)"
+        (confirmAnomaly)="facade.confirmAnomaly($event)"
+        (openMeterSwap)="facade.openMeterSwapModal($event)"
+        (applyDecimalTypo)="facade.applyDecimalTypoFix($event.storeId, $event.suggestedReading)"
+        (openPhoto)="facade.openPhotoViewer($event)"
+      />
+
+      <app-meter-swap-modal
+        [isOpen]="facade.showMeterSwapModal()"
+        [store]="facade.activeMeterSwapStore()"
+        [utilityType]="facade.utilityType()"
+        [unit]="facade.getUnit()"
+        (close)="facade.closeMeterSwapModal()"
+        (applySwap)="facade.applyMeterSwap($event)"
+      />
+
+      <app-audit-log-modal
+        [isOpen]="facade.showAuditLogModal()"
+        [entries]="facade.auditLogEntries()"
+        [utilityType]="facade.utilityType()"
+        [selectedMonth]="facade.selectedMonth()"
+        [isSyncing]="facade.isAuditSyncing()"
+        (close)="facade.closeAuditLogModal()"
+        (syncCloud)="facade.syncGovernanceFromCloud()"
       />
 
       <!-- Mobile Floating Quick Route Bar -->
@@ -532,6 +597,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [isOpen]="facade.showQuickJustifyModal() && !!facade.activeJustifyStore()"
         [store]="facade.activeJustifyStore()"
         [unit]="facade.getUnit()"
+        [draftText]="facade.activeJustifyStore() ? facade.getJustificationDraft(facade.activeJustifyStore()!.storeId) : ''"
         (justify)="facade.quickJustifyStore($event.storeId, $event.reason, $event.replicateReading)"
         (closed)="facade.closeQuickJustifyModal()"
       />

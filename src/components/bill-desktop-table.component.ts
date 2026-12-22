@@ -220,7 +220,18 @@ import {
                                 <span>{{ item.hiddenFromTech ? '🙈 Só ADM' : '👁️ Téc.' }}</span>
                               </button>
                             }
-                            <button type="button" (click)="openStoreVoucher.emit(item)" title="Gerar espelho do lojista" class="ml-auto text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer flex items-center gap-0.5"><span>📲</span><span>Espelho</span></button>
+                            <div class="ml-auto flex items-center gap-2 shrink-0">
+                              @if (canEdit) {
+                                <button type="button"
+                                  (click)="openMeterSwap.emit(item)"
+                                  title="Registrar troca de medidor no meio do mês"
+                                  [attr.aria-label]="'Registrar troca de medidor da loja ' + item.storeName"
+                                  class="text-[10px] font-bold px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition-colors cursor-pointer flex items-center gap-0.5 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                                  <span aria-hidden="true">🔄</span><span>Troca</span>
+                                </button>
+                              }
+                              <button type="button" (click)="openStoreVoucher.emit(item)" title="Gerar espelho do lojista" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer flex items-center gap-0.5"><span>📲</span><span>Espelho</span></button>
+                            </div>
                           </div>
                       </td>
                       <td class="p-2.5 text-center font-mono border-r border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
@@ -269,6 +280,19 @@ import {
                               [class.dark:border-slate-700]="!item.isRead"
                               [title]="item.validationAlert.hasAlert ? item.validationAlert.message : ''"
                               placeholder="0">
+
+                            @if (canEdit) {
+                              @if (item.decimalTypoSuggestion; as typo) {
+                                <button type="button"
+                                  (click)="applyDecimalTypo.emit({ storeId: item.storeId, suggestedReading: typo.suggestedReading })"
+                                  [title]="typo.reason"
+                                  [attr.aria-label]="'Aplicar sugestão 10× de ' + typo.suggestedReading + ' para ' + item.storeName + '. ' + typo.reason"
+                                  class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 cursor-pointer flex items-center gap-1 shadow-2xs transition-colors w-fit self-end tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+                                  <span aria-hidden="true">⚡</span>
+                                  <span>Sugestão 10×: {{ typo.suggestedReading }}</span>
+                                </button>
+                              }
+                            }
 
                             @if (item.validationAlert.hasAlert) {
                               <button type="button" 
@@ -587,6 +611,8 @@ export class BillDesktopTableComponent {
   @Output() deletePhoto = new EventEmitter<PhotoDeleteEvent>();
   @Output() photoCaptured = new EventEmitter<PhotoCaptureEvent>();
   @Output() resetStatusFilter = new EventEmitter<void>();
+  @Output() applyDecimalTypo = new EventEmitter<{ storeId: string; suggestedReading: number }>();
+  @Output() openMeterSwap = new EventEmitter<BillTableRow>();
 
   isHighVar(item: BillTableRow): boolean {
     return isBillRowHighVariation(item, {

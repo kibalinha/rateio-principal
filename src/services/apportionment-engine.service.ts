@@ -414,7 +414,13 @@ export function calculateCompositeMeterConsumption(
   const adjustment = Number.isFinite(params.adjustment) && Number(params.adjustment) > 0 ? Number(params.adjustment) : 1;
 
   const oldSegmentDiff = calculateReadingDifference(params.oldMeterFinalReading, params.prevReading, !!params.oldRollover);
-  const newSegmentDiff = calculateReadingDifference(params.newMeterCurrentReading, params.newMeterInitialReading, !!params.newRollover);
+  const newSegmentDiff =
+    params.newMeterInitialReading === 0 &&
+    Number.isFinite(params.newMeterCurrentReading) &&
+    params.newMeterCurrentReading > 0 &&
+    !params.newRollover
+      ? Math.max(0, params.newMeterCurrentReading)
+      : calculateReadingDifference(params.newMeterCurrentReading, params.newMeterInitialReading, !!params.newRollover);
 
   const oldSegmentConsumption = oldSegmentDiff * oldConst * adjustment;
   const newSegmentConsumption = newSegmentDiff * newConst * adjustment;

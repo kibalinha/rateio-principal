@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { BillData, CostItem, UtilityType } from '../models';
 import { BillTableRow } from '../components/bill-subcomponents.types';
 import { BillExportSnapshot } from './bill-export.facade';
+import { computeReconciliationBalance } from './apportionment-engine.service';
 
 export interface InteractiveHtmlComparisonParams {
   snapshot: BillExportSnapshot;
@@ -207,12 +208,43 @@ export class InteractiveHtmlExportService {
         ? { label: 'Água & Esgoto', unit: 'm³', accent: '#38bdf8', accentSoft: 'rgba(56, 189, 248, 0.16)', badge: '💧' }
         : { label: 'Gás GLP', unit: 'm³', accent: '#fb923c', accentSoft: 'rgba(251, 146, 60, 0.16)', badge: '🔥' };
 
+    const reconciliation = computeReconciliationBalance({
+      totalBill: currentMacro.totalBill,
+      tenantsCost: currentMacro.totalDistributedCost,
+      acCost: currentMacro.airConditioningCost,
+      commonAreaCost: currentMacro.commonAreaCost
+    });
+
+    const fmtBrlInline = (v: number) =>
+      `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    const reconciliationBannerHtml = reconciliation.needsAdjustmentLine
+      ? `<section class="section reconciliation-banner ${reconciliation.isBalanced ? 'recon-balanced' : 'recon-warn'}" id="reconciliationBanner">
+      <div>
+        <strong>Ajuste de Arredondamento (Administração): ${escapeHtml(fmtBrlInline(reconciliation.suggestedAdminAdjustment))}</strong>
+        <div class="subtitle">
+          Resíduo de <strong>${escapeHtml(String(reconciliation.diffCents))} centavo(s)</strong> entre a fatura da concessionária (${escapeHtml(fmtBrlInline(reconciliation.totalBill))}) e o total rateado (${escapeHtml(fmtBrlInline(reconciliation.sumDistributed))}).
+        </div>
+      </div>
+      <span class="pill ${reconciliation.isBalanced ? 'pill-down' : 'pill-warn'}">${reconciliation.isBalanced ? 'Tolerância OK' : 'Revisar Diferença'}</span>
+    </section>`
+      : `<section class="section reconciliation-banner recon-exact" id="reconciliationBanner">
+      <div>
+        <strong>Conciliação Exata com a Concessionária</strong>
+        <div class="subtitle">
+          Fatura (${escapeHtml(fmtBrlInline(reconciliation.totalBill))}) igual ao total rateado (${escapeHtml(fmtBrlInline(reconciliation.sumDistributed))}) — R$ 0,00 de resíduo.
+        </div>
+      </div>
+      <span class="pill pill-down">✓ R$ 0,00</span>
+    </section>`;
+
     const payload = {
       utilityType: snapshot.utilityType,
       utilMeta,
       generatedAt: new Date().toLocaleString('pt-BR'),
       currentMacro,
       previousMacro,
+      reconciliation,
       hasPreviousBill: Boolean(prevBill || prevStoreConsSum > 0 || prevStoreCostSum > 0),
       costComparison,
       storeComparison
@@ -318,6 +350,17 @@ export class InteractiveHtmlExportService {
     .pill-down { background: var(--down-bg); color: var(--down); }
     .pill-flat { background: var(--surface-2); color: var(--muted); }
     .pill-warn { background: var(--warn-bg); color: var(--warn); }
+    .section.reconciliation-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 14px 18px;
+      font-size: 13px;
+    }
+    .section.recon-exact, .section.recon-balanced { border-color: rgba(52, 211, 153, 0.35); }
+    .section.recon-warn { border-color: rgba(251, 191, 36, 0.45); background: linear-gradient(90deg, rgba(251, 191, 36, 0.08), var(--surface)); }
 
     .section {
       background: var(--surface);
@@ -411,6 +454,8 @@ export class InteractiveHtmlExportService {
     </header>
 
     <section class="kpi-grid" id="kpiGrid"></section>
+
+    ${reconciliationBannerHtml}
 
     <div class="two-col">
       <section class="section">

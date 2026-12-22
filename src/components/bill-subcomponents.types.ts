@@ -1,5 +1,5 @@
 import { MeterPhotoRecord, StoreReading, UtilityType } from '../models';
-import { AnomalySeverity, ValidationAlert } from '../services/bill-audit.helpers';
+import { AnomalySeverity, DecimalTypoSuggestion, ValidationAlert } from '../services/bill-audit.helpers';
 
 export interface BillTableRow {
   storeId: string;
@@ -48,6 +48,7 @@ export interface BillTableRow {
   alertSeverity: AnomalySeverity;
   validationAlert: ValidationAlert;
   readingDiff: number;
+  decimalTypoSuggestion?: DecimalTypoSuggestion | null;
 }
 
 export interface BillFieldStats {

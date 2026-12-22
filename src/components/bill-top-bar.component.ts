@@ -226,6 +226,22 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
           </button>
         }
 
+        <!-- Botão Trilha de Auditoria (Log de Alterações) -->
+        <button
+          type="button"
+          (click)="openAuditLog.emit()"
+          aria-label="Abrir log de auditoria"
+          class="px-3 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          title="Abrir trilha de auditoria (log de alterações)">
+          <span>📜</span>
+          <span>Auditoria</span>
+          @if (auditLogCount > 0) {
+            <span class="px-1.5 py-0.2 rounded-full font-mono text-[10px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              {{ auditLogCount }}
+            </span>
+          }
+        </button>
+
         <!-- Botão Exportar Excel no Topo -->
         <button
           type="button"
@@ -384,6 +400,7 @@ export class BillTopBarComponent {
   @Input({ required: true }) hasTableRows = false;
   @Input({ required: true }) canClearMonth = false;
   @Input({ required: true }) activeStoresCount = 0;
+  @Input() auditLogCount = 0;
 
   @Output() previousMonth = new EventEmitter<void>();
   @Output() nextMonth = new EventEmitter<void>();
@@ -394,6 +411,7 @@ export class BillTopBarComponent {
   @Output() openOcrQuality = new EventEmitter<void>();
   @Output() openBatchOcr = new EventEmitter<void>();
   @Output() openClosingChecklist = new EventEmitter<void>();
+  @Output() openAuditLog = new EventEmitter<void>();
   @Output() unfreezeMonth = new EventEmitter<void>();
   @Output() exportExcel = new EventEmitter<void>();
   @Output() exportControladoria = new EventEmitter<void>();
