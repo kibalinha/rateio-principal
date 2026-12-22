@@ -1,5 +1,6 @@
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { CommonModule, CurrencyPipe, DecimalPipe, DatePipe } from '@angular/common';
+import { ClosingApprovalRecord } from '../services/closing-approval.service';
 
 @Component({
   selector: 'app-closing-checklist-modal',
@@ -294,6 +295,72 @@ import { CommonModule, CurrencyPipe, DecimalPipe, DatePipe } from '@angular/comm
               }
             </div>
 
+            <!-- Governança: Aprovação em 2 Níveis (Analista -> Gerência) -->
+            @if (approval) {
+              <div class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 space-y-2.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="text-xs font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <span>🔏</span>
+                    <span>Aprovação em 2 Níveis</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                        [class]="approval.stage === 'manager_approved'
+                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                          : approval.stage === 'analyst_reviewed'
+                            ? 'bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'">
+                    {{ approval.stage === 'manager_approved'
+                      ? '✓ Aprovado Gerência'
+                      : approval.stage === 'analyst_reviewed'
+                        ? '1/2 Conferido Analista'
+                        : 'Aguardando conferência' }}
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div class="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <div class="font-bold text-slate-700 dark:text-slate-200">1º Nível — Analista</div>
+                    @if (approval.analystReviewedBy) {
+                      <div class="text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
+                        ✓ {{ approval.analystReviewedBy }}
+                      </div>
+                    } @else {
+                      <button type="button"
+                              (click)="analystReview.emit()"
+                              [disabled]="isLocked"
+                              class="mt-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white font-bold cursor-pointer">
+                        Conferir como Analista
+                      </button>
+                    }
+                  </div>
+
+                  <div class="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                    <div class="font-bold text-slate-700 dark:text-slate-200">2º Nível — Gerência / Controladoria</div>
+                    @if (approval.managerApprovedBy) {
+                      <div class="text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
+                        ✓ {{ approval.managerApprovedBy }}
+                      </div>
+                    } @else {
+                      <button type="button"
+                              (click)="managerApprove.emit()"
+                              [disabled]="isLocked || approval.stage === 'pending'"
+                              class="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold cursor-pointer">
+                        Aprovar Gerência
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                @if (!isLocked && approval.stage !== 'pending') {
+                  <button type="button"
+                          (click)="resetApproval.emit()"
+                          class="text-[10px] font-semibold text-slate-500 hover:text-rose-600 underline cursor-pointer">
+                    Reiniciar aprovação em 2 níveis
+                  </button>
+                }
+              </div>
+            }
+
           </div>
 
           <!-- Rodapé com Botões de Ação Executiva -->
@@ -349,6 +416,7 @@ export class ClosingChecklistModalComponent {
   @Input() selectedMonth = '';
   @Input() isExportingExcel = false;
   @Input() isExportingZip = false;
+  @Input() approval: ClosingApprovalRecord | null = null;
 
   @Output() closed = new EventEmitter<void>();
   @Output() filterPendingStores = new EventEmitter<void>();
@@ -360,6 +428,9 @@ export class ClosingChecklistModalComponent {
   @Output() exportZip = new EventEmitter<void>();
   @Output() freezeMonth = new EventEmitter<void>();
   @Output() unfreezeMonth = new EventEmitter<void>();
+  @Output() analystReview = new EventEmitter<void>();
+  @Output() managerApprove = new EventEmitter<void>();
+  @Output() resetApproval = new EventEmitter<void>();
 
   onClose() {
     this.closed.emit();

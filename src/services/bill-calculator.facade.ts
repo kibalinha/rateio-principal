@@ -6,10 +6,7 @@ import { IndexedDbService } from './indexed-db.service';
 import { ApportionmentEngineService, parsePtBrNumber, formatPtBrInput, roundCurrency } from './apportionment-engine.service';
 import { BillOcrPhotoFacade } from './bill-ocr-photo.facade';
 import { BillExportFacade, BillExportSnapshot, StoreVoucherContext } from './bill-export.facade';
-import { AiPreAuditResult, AiPreAuditService, buildJustificationDraft } from './ai-pre-audit.service';
-import { AuditLogService } from './audit-log.service';
-import { VariationConfigService } from './variation-config.service';
-import { buildExecutiveClosingSummary } from './closing-summary.helpers';
+import { BillGovernanceFacade } from './bill-governance.facade';
 import {
   computeHistoricalStats,
   computeZeroConsumptionLearning,
@@ -70,9 +67,7 @@ export class BillCalculatorFacade {
   readonly apportionmentEngine = inject(ApportionmentEngineService);
   readonly ocrPhotoFacade = inject(BillOcrPhotoFacade);
   readonly billExportFacade = inject(BillExportFacade);
-  readonly aiPreAuditService = inject(AiPreAuditService);
-  readonly auditLogService = inject(AuditLogService);
-  readonly variationConfigService = inject(VariationConfigService);
+  readonly governanceFacade = inject(BillGovernanceFacade);
 
   // Core Selection State
   readonly utilityType = signal<UtilityType>('luz');
@@ -109,11 +104,14 @@ export class BillCalculatorFacade {
   readonly statusFilter = signal<BillStatusFilter>('all');
   readonly audienceFilter = signal<'all' | 'only_tech' | 'hidden_tech'>('all');
   readonly highVariationThresholdPct = computed(() =>
-    this.variationConfigService.getThreshold(this.utilityType())
+    this.governanceFacade.getThreshold(this.utilityType())
   );
-  readonly highVariationMinCostImpact = signal<number>(0);
-  readonly highVariationOnlyUnjustified = signal<boolean>(false);
-  readonly summaryCopied = signal<boolean>(false);
+  readonly highVariationMinCostImpact = this.governanceFacade.highVariationMinCostImpact;
+  readonly highVariationOnlyUnjustified = this.governanceFacade.highVariationOnlyUnjustified;
+  readonly summaryCopied = this.governanceFacade.summaryCopied;
+  readonly closingApproval = computed(() =>
+    this.governanceFacade.getApproval(this.utilityType(), this.selectedMonth())
+  );
   readonly sortBy = signal<string>('route');
   readonly sortDirection = signal<'asc' | 'desc'>('asc');
   readonly mobileViewMode = signal<'cards' | 'step'>('cards');
@@ -126,10 +124,10 @@ export class BillCalculatorFacade {
   readonly showQuickJustifyModal = signal<boolean>(false);
   readonly activeJustifyStore = signal<BillTableRow | null>(null);
 
-  // AI Pre-Audit State (Var. > ±30%)
-  readonly showAiPreAuditModal = signal<boolean>(false);
-  readonly isRunningAiPreAudit = signal<boolean>(false);
-  readonly aiPreAuditResult = signal<AiPreAuditResult | null>(null);
+  // AI Pre-Audit State (delegado ao BillGovernanceFacade)
+  readonly showAiPreAuditModal = this.governanceFacade.showAiPreAuditModal;
+  readonly isRunningAiPreAudit = this.governanceFacade.isRunningAiPreAudit;
+  readonly aiPreAuditResult = this.governanceFacade.aiPreAuditResult;
 
   // Meter Photo Evidence (delegado ao BillOcrPhotoFacade)
   readonly meterPhotos = this.ocrPhotoFacade.meterPhotos;
@@ -1712,20 +1710,12 @@ export class BillCalculatorFacade {
     void this.runAiPreAudit();
   }
 
-  async runAiPreAudit() {
-    this.isRunningAiPreAudit.set(true);
-    try {
-      const result = await this.aiPreAuditService.auditHighVariationStores({
-        utilityType: this.utilityType(),
-        month: this.selectedMonth(),
-        thresholdPct: this.highVariationThresholdPct(),
-        minCostImpact: this.highVariationMinCostImpact(),
-        rows: this.highVariationRows()
-      });
-      this.aiPreAuditResult.set(result);
-    } finally {
-      this.isRunningAiPreAudit.set(false);
-    }
+  runAiPreAudit() {
+    return this.governanceFacade.runAiPreAudit({
+      utilityType: this.utilityType(),
+      month: this.selectedMonth(),
+      rows: this.highVariationRows()
+    });
   }
 
   closeAiPreAudit() {
@@ -1735,64 +1725,64 @@ export class BillCalculatorFacade {
   justifyStoreFromAiPreAudit(storeId: string) {
     const row = this.fieldTableData().find(r => r.storeId === storeId);
     if (!row) return;
-    this.auditLogService.record({
-      actor: this.authService.user()?.email || 'operador',
-      action: 'justify',
-      utilityType: this.utilityType(),
-      month: this.selectedMonth(),
-      storeId: row.storeId,
-      luc: row.luc,
-      reason: 'Aberta justificativa via Pré-auditoria IA'
-    });
+    this.governanceFacade.recordJustifyFromPreAudit(
+      row,
+      this.utilityType(),
+      this.selectedMonth(),
+      this.authService.user()?.email || 'operador'
+    );
     this.showAiPreAuditModal.set(false);
     this.openQuickJustifyModal(row);
   }
 
   setHighVariationThreshold(pct: number) {
-    const prev = this.highVariationThresholdPct();
-    const updated = this.variationConfigService.setThreshold(this.utilityType(), pct);
-    if (prev !== updated) {
-      this.auditLogService.record({
-        actor: this.authService.user()?.email || 'operador',
-        action: 'threshold_change',
-        utilityType: this.utilityType(),
-        month: this.selectedMonth(),
-        field: 'highVariationThresholdPct',
-        previousValue: prev,
-        newValue: updated
-      });
-    }
+    this.governanceFacade.setThreshold(
+      this.utilityType(),
+      this.selectedMonth(),
+      pct,
+      this.authService.user()?.email || 'operador'
+    );
   }
 
   getJustificationDraft(storeId: string): string {
     const row = this.fieldTableData().find(r => r.storeId === storeId);
     if (!row) return '';
-    return buildJustificationDraft(row, this.utilityType(), this.selectedMonth());
+    return this.governanceFacade.getJustificationDraft(row, this.utilityType(), this.selectedMonth());
   }
 
-  async copyExecutiveClosingSummary(): Promise<string> {
-    const text = buildExecutiveClosingSummary({
+  copyExecutiveClosingSummary(): Promise<string> {
+    return this.governanceFacade.copyExecutiveClosingSummary({
       utilityType: this.utilityType(),
       month: this.selectedMonth(),
-      thresholdPct: this.highVariationThresholdPct(),
-      minCostImpact: this.highVariationMinCostImpact(),
       totalBillAmount: this.totalBillAmount(),
       totalDistributedCost: this.totalDistributedCost(),
       airConditioningCost: this.airConditioningCost(),
       commonAreaCost: this.commonAreaCost(),
-      rows: this.fieldTableData(),
-      analystReviewedBy: this.lockedBy(),
-      managerApprovedBy: this.isLocked() ? this.lockedBy() : null
+      rows: this.fieldTableData()
     });
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        this.summaryCopied.set(true);
-        setTimeout(() => this.summaryCopied.set(false), 2500);
-      }
-    } catch {
-      // Clipboard indisponível em ambiente sem permissão
-    }
-    return text;
+  }
+
+  markAnalystReviewed() {
+    this.governanceFacade.markAnalystReviewed(
+      this.utilityType(),
+      this.selectedMonth(),
+      this.authService.user()?.email || 'Analista'
+    );
+  }
+
+  markManagerApproved() {
+    this.governanceFacade.markManagerApproved(
+      this.utilityType(),
+      this.selectedMonth(),
+      this.authService.user()?.email || 'Gerência'
+    );
+  }
+
+  resetClosingApproval() {
+    this.governanceFacade.resetApproval(
+      this.utilityType(),
+      this.selectedMonth(),
+      this.authService.user()?.email || 'operador'
+    );
   }
 }

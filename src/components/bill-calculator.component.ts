@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 
 import { BillOcrPhotoFacade } from '../services/bill-ocr-photo.facade';
 import { BillExportFacade } from '../services/bill-export.facade';
+import { BillGovernanceFacade } from '../services/bill-governance.facade';
 import { BillCalculatorFacade } from '../services/bill-calculator.facade';
 import { AnomalyModalData, ExcelImportRowPreview } from '../models';
 
@@ -32,7 +33,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
 @Component({
   selector: 'app-bill-calculator',
   standalone: true,
-  providers: [BillOcrPhotoFacade, BillExportFacade, BillCalculatorFacade],
+  providers: [BillOcrPhotoFacade, BillExportFacade, BillGovernanceFacade, BillCalculatorFacade],
   imports: [
     CommonModule,
     FormsModule,
@@ -442,6 +443,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         [selectedMonth]="facade.selectedMonth()"
         [isExportingExcel]="facade.isExportingExcel()"
         [isExportingZip]="facade.isExportingZip()"
+        [approval]="facade.closingApproval()"
         (closed)="facade.closeClosingChecklist()"
         (filterPendingStores)="facade.statusFilter.set('pending'); facade.mobileViewMode.set('cards'); facade.closeClosingChecklist()"
         (confirmAnomaly)="facade.confirmAnomaly($event)"
@@ -454,6 +456,9 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (exportZip)="facade.exportPackageZip()"
         (freezeMonth)="facade.freezeMonthWithChecklist()"
         (unfreezeMonth)="facade.unfreezeMonth()"
+        (analystReview)="facade.markAnalystReviewed()"
+        (managerApprove)="facade.markManagerApproved()"
+        (resetApproval)="facade.resetClosingApproval()"
       />
 
       <app-ai-pre-audit-modal
