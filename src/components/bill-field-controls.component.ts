@@ -13,6 +13,7 @@ export interface FieldStatsSummary {
   completed: number;
   pending: number;
   alerts: number;
+  highVariation?: number;
   progressPct: number;
 }
 
@@ -388,6 +389,20 @@ export interface FieldStatsSummary {
                 <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
                       [class]="statusFilter === 'alert' ? 'bg-rose-700 text-white' : 'bg-rose-200/80 dark:bg-rose-900 text-rose-900 dark:text-rose-200'">
                   {{ fieldStats.alerts }}
+                </span>
+              </button>
+            }
+
+            @if ((fieldStats.highVariation ?? 0) > 0 || statusFilter === 'high_variation') {
+              <button type="button"
+                (click)="statusFilterChange.emit(statusFilter === 'high_variation' ? 'all' : 'high_variation')"
+                [class]="statusFilter === 'high_variation' ? 'bg-rose-600 text-white font-extrabold shadow-xs ring-2 ring-rose-400/50' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800'"
+                class="px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-all cursor-pointer font-medium flex items-center gap-1.5"
+                title="Exibir apenas lojas com variação acima de +30% ou abaixo de -30%">
+                <span>📊 Var. &gt; ±30%</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold"
+                      [class]="statusFilter === 'high_variation' ? 'bg-rose-700 text-white' : 'bg-rose-200/80 dark:bg-rose-900 text-rose-900 dark:text-rose-200'">
+                  {{ fieldStats.highVariation ?? 0 }}
                 </span>
               </button>
             }

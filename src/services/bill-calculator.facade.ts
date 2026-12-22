@@ -24,6 +24,7 @@ import {
   filterAndSortBillRows,
   getPreviousMonthString,
   isBillRowCompleted,
+  isHighVariation,
   resolvePreviousReading,
   sanitizeReadingFieldValue
 } from './bill-table.helpers';
@@ -375,8 +376,9 @@ export class BillCalculatorFacade {
     const completed = list.filter(item => isBillRowCompleted(item)).length;
     const pending = total - completed;
     const alerts = list.filter(item => item.hasSuspiciousAlert).length;
+    const highVariation = list.filter(item => isHighVariation(item.variation)).length;
     const progressPct = total > 0 ? Math.round((completed / total) * 100) : 0;
-    return { total, completed, pending, alerts, progressPct };
+    return { total, completed, pending, alerts, highVariation, progressPct };
   });
 
   readonly prevMonthAudit = computed(() => computePrevMonthAudit(this.fieldTableData()));

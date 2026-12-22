@@ -20,7 +20,7 @@ import {
   ZeroConsumptionLearning
 } from './bill-audit.helpers';
 
-export type BillStatusFilter = 'all' | 'pending' | 'completed' | 'alert' | 'prev_missing' | 'hidden_tech' | 'only_tech';
+export type BillStatusFilter = 'all' | 'pending' | 'completed' | 'alert' | 'prev_missing' | 'hidden_tech' | 'only_tech' | 'high_variation';
 
 export interface PreviousReadingEntry {
   reading: number;
@@ -429,6 +429,10 @@ export function isBillRowCompleted(item: Pick<BillTableRow, 'isRead' | 'isJustif
   return item.isRead || item.isJustified || item.virtual !== undefined;
 }
 
+export function isHighVariation(variation: number): boolean {
+  return variation > 30 || variation < -30;
+}
+
 export function computeGasDistributionStats(params: {
   utilityType: UtilityType;
   gasTotalReading: number;
@@ -632,6 +636,8 @@ export function filterAndSortBillRows(params: {
     list = list.filter(item => item.hiddenFromTech);
   } else if (filter === 'only_tech') {
     list = list.filter(item => !item.hiddenFromTech);
+  } else if (filter === 'high_variation') {
+    list = list.filter(item => isHighVariation(item.variation));
   } else if (filter === 'prev_missing') {
     list = list.filter(
       item =>

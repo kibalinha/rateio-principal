@@ -7,7 +7,8 @@ import {
   computeGasDistributionStats,
   computePrevMonthAudit,
   filterAndSortBillRows,
-  getPreviousMonthString
+  getPreviousMonthString,
+  isHighVariation
 } from './bill-table.helpers';
 import {
   buildReadingsToSave,
@@ -376,5 +377,53 @@ describe('bill-table.helpers', () => {
     expect(rowsOverridden[0].constant).toBe(40);
     expect(rowsOverridden[0].consumption).toBe(400); // (1010 - 1000) * 40
     expect(rowsOverridden[1].constant).toBe(1000);
+  });
+
+  it('filtra apenas variações acima de +30% ou abaixo de -30% no filtro high_variation', () => {
+    expect(isHighVariation(30)).toBe(false);
+    expect(isHighVariation(-30)).toBe(false);
+    expect(isHighVariation(0)).toBe(false);
+    expect(isHighVariation(30.1)).toBe(true);
+    expect(isHighVariation(-30.1)).toBe(true);
+    expect(isHighVariation(120)).toBe(true);
+    expect(isHighVariation(-80)).toBe(true);
+
+    const rows = buildBillTableRows({
+      stores: [
+        ...stores,
+        { id: 's3', luc: 'L-103', contrato: '103', name: 'Nike', active: true, usesLuz: true, usesAgua: true, usesGas: true, routeOrder: 3 },
+        { id: 's4', luc: 'L-104', contrato: '104', name: 'Adidas', active: true, usesLuz: true, usesAgua: true, usesGas: true, routeOrder: 4 }
+      ],
+      utilityType: 'luz',
+      unitPrice: 1,
+      readingsMap: new Map<string, StoreReading>([
+        ['s1', { reading: 230, constant: 1, adjustment: 1, calculatedConsumption: 0 }], // +30% (excluído)
+        ['s2', { reading: 250, constant: 1, adjustment: 1, calculatedConsumption: 0 }], // +50% (incluído)
+        ['s3', { reading: 170, constant: 1, adjustment: 1, calculatedConsumption: 0 }], // -30% (excluído)
+        ['s4', { reading: 150, constant: 1, adjustment: 1, calculatedConsumption: 0 }]  // -50% (incluído)
+      ]),
+      prevReadings: new Map([
+        ['s1', { reading: 100, consumption: 100, month: '2026-10' }],
+        ['s2', { reading: 100, consumption: 100, month: '2026-10' }],
+        ['s3', { reading: 100, consumption: 100, month: '2026-10' }],
+        ['s4', { reading: 100, consumption: 100, month: '2026-10' }]
+      ]),
+      historicalStats: new Map(),
+      zeroLearningMap: new Map(),
+      meterPhotos: {},
+      gasTotalReading: 0,
+      gasAutoDistribute: false,
+      apportionmentEngine: engine
+    });
+
+    const filtered = filterAndSortBillRows({
+      rows,
+      statusFilter: 'high_variation',
+      searchQuery: '',
+      sortBy: 'route',
+      sortDirection: 'asc'
+    });
+
+    expect(filtered.map(r => r.storeId)).toEqual(['s2', 's4']);
   });
 });
