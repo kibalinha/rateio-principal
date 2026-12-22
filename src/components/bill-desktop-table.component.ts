@@ -358,7 +358,7 @@ import {
                       <td class="p-3 text-right font-mono text-[10px] border-r border-slate-100 dark:border-slate-800">
                         @if (item.variation !== 0) {
                           <span class="inline-flex items-center px-1.5 py-0.5 rounded-md font-bold tabular-nums shadow-2xs" 
-                                [class]="item.variation > 0 ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
+                                [class]="item.variation > 30 || item.variation < -30 ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60'">
                             {{ item.variation > 0 ? '+' : '' }}{{ item.variation | number:'1.1-1' }}%
                           </span>
                         } @else {
