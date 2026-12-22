@@ -60,6 +60,25 @@ if (fs.existsSync(indexPath)) {
     );
   }
 
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
+  const adminEmails = process.env.ADMIN_EMAILS || '';
+
+  if (adminPassword) {
+    const safeAdminPassword = JSON.stringify(adminPassword);
+    html = html.replace(
+      /window\.__env\.ADMIN_PASSWORD\s*=\s*window\.__env\.ADMIN_PASSWORD\s*\|\|\s*['"][^'"]*['"];/,
+      () => `window.__env.ADMIN_PASSWORD = window.__env.ADMIN_PASSWORD || ${safeAdminPassword};`
+    );
+  }
+
+  if (adminEmails) {
+    const safeAdminEmails = JSON.stringify(adminEmails);
+    html = html.replace(
+      /window\.__env\.ADMIN_EMAILS\s*=\s*window\.__env\.ADMIN_EMAILS\s*\|\|\s*['"][^'"]*['"];/,
+      () => `window.__env.ADMIN_EMAILS = window.__env.ADMIN_EMAILS || ${safeAdminEmails};`
+    );
+  }
+
   fs.writeFileSync(indexPath, html, 'utf8');
   console.log('✓ Injeção de variáveis de ambiente no index.html concluída.');
 }

@@ -40,6 +40,11 @@
     window.process.env.SUPABASE_PUBLISHABLE_KEY = window.process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_c--UjXXWohgzQqj_Ky496g_G7h62ned';
     window.process.env.NEXT_PUBLIC_SUPABASE_URL = window.process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://epazfolcfbmedjxlchqb.supabase.co';
     window.process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = window.process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_c--UjXXWohgzQqj_Ky496g_G7h62ned';
+
+    // Runtime window.__env shim (valores injetados no build via scripts/inject-env.js)
+    window.__env = window.__env || {};
+    window.__env.ADMIN_PASSWORD = window.__env.ADMIN_PASSWORD || '';
+    window.__env.ADMIN_EMAILS = window.__env.ADMIN_EMAILS || '';
   </script>
   <script type="importmap">
 {

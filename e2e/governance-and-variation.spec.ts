@@ -67,8 +67,8 @@ test.describe('ShopRateio - Governança, Variação ±%, Troca de Medidor e Tril
     await expect(fieldControls.getByRole('button', { name: /Auditar com IA/i }).first()).toBeVisible();
 
     // Limite ±% e Piso em R$
-    await expect(fieldControls.getByRole('button', { name: '±30%' })).toBeVisible();
-    await expect(fieldControls.getByRole('button', { name: 'R$ 0' })).toBeVisible();
+    await expect(fieldControls.getByRole('button', { name: '±30%', exact: true })).toBeVisible();
+    await expect(fieldControls.getByRole('button', { name: 'R$ 0', exact: true })).toBeVisible();
 
     // Voltar para Todas para testar botões de linha
     const allFilterBtn = fieldControls.getByRole('button', { name: /^Todas/i }).first();

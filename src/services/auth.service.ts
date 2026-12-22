@@ -158,6 +158,10 @@ export class AuthService implements OnDestroy {
     return 'admin123';
   }
 
+  isAdminPasswordConfigured(): boolean {
+    return this.getAdminPassword().length > 0;
+  }
+
   isAdminLoginLocked(): boolean {
     const now = Date.now();
     if (this.adminLockedUntilMs > now) {

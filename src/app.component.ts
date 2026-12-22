@@ -287,7 +287,13 @@ import { UserRole, AppView, AppView as View } from './models';
            >
            
            @if (passwordError()) {
-              <p class="text-xs text-red-500 font-bold mb-4 text-center">Senha incorreta. Tente novamente.</p>
+              @if (!authService.isAdminPasswordConfigured()) {
+                 <p class="text-xs text-red-500 font-bold mb-4 text-center">Variável ADMIN_PASSWORD não configurada no ambiente de produção.</p>
+              } @else if (authService.isAdminLoginLocked()) {
+                 <p class="text-xs text-red-500 font-bold mb-4 text-center">Muitas tentativas inválidas. Aguarde {{ authService.getAdminLockRemainingSeconds() }}s.</p>
+              } @else {
+                 <p class="text-xs text-red-500 font-bold mb-4 text-center">Senha incorreta. Tente novamente.</p>
+              }
            } @else {
               <div class="mb-4"></div>
            }

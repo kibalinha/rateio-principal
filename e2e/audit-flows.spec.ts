@@ -239,7 +239,7 @@ test.describe('ShopRateio - Auditoria Completa (Tema, Perfis, Modais, Dashboard,
     await expect(page.getByRole('heading', { name: /Gestão de Lojas/i })).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Carregando Gestão de Lojas/i)).toHaveCount(0, { timeout: 20000 });
 
-    await page.locator('app-store-manager').getByRole('button', { name: /Adicionar Loja/i }).click();
+    await page.locator('app-store-manager').getByRole('button', { name: '+ Adicionar Loja', exact: true }).click();
     await page.locator('app-store-manager input[placeholder*="1020"]').fill('E2E-901');
     await page.locator('app-store-manager input[placeholder*="Burger King"]').fill('LOJA E2E TESTE');
     await page.locator('app-store-manager').getByRole('button', { name: /Cadastrar Loja/i }).click();
