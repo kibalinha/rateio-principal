@@ -158,17 +158,19 @@ export class ControladoriaExcelExportService {
     const storesByNormLuc = indexStoresByUniqueLuc(params.stores);
 
     updateStoreMetadata(doc2026, parsedRows, storesByNormLuc);
-    this.applyMonthsToSheet(doc2026, parsedRows, storesByNormLuc, params.bills, 2026, [10, 11]);
+    const aguaMonths2026 = this.resolveMonthsToExport(2026, params.bills, 'agua_', params.referenceMonth);
+    this.applyMonthsToSheet(doc2026, parsedRows, storesByNormLuc, params.bills, 2026, aguaMonths2026);
 
     const doc2027 = new DOMParser().parseFromString(sheet2026Xml, 'application/xml');
     prepareYear2027Sheet(doc2027, doc2026, parsedRows, storesByNormLuc);
+    const aguaMonths2027 = this.resolveMonthsToExport(2027, params.bills, 'agua_', params.referenceMonth);
     this.applyMonthsToSheet(
       doc2027,
       parsedRows,
       storesByNormLuc,
       params.bills,
       2027,
-      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      aguaMonths2027,
       doc2026
     );
 
@@ -199,17 +201,19 @@ export class ControladoriaExcelExportService {
     const storesByNormLuc = indexStoresByUniqueLuc(params.stores);
 
     updateStoreMetadata(doc2026, allRows, storesByNormLuc);
-    this.applyGasMonthsToSheet(doc2026, formulaRows, storesByNormLuc, params.bills, 2026, [10, 11]);
+    const gasMonths2026 = this.resolveMonthsToExport(2026, params.bills, 'gas_', params.referenceMonth);
+    this.applyGasMonthsToSheet(doc2026, formulaRows, storesByNormLuc, params.bills, 2026, gasMonths2026);
 
     const doc2027 = new DOMParser().parseFromString(sheet2026Xml, 'application/xml');
     prepareGasYear2027Sheet(doc2027, doc2026, allRows, formulaRows, storesByNormLuc);
+    const gasMonths2027 = this.resolveMonthsToExport(2027, params.bills, 'gas_', params.referenceMonth);
     this.applyGasMonthsToSheet(
       doc2027,
       formulaRows,
       storesByNormLuc,
       params.bills,
       2027,
-      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      gasMonths2027,
       doc2026
     );
 
@@ -271,6 +275,47 @@ export class ControladoriaExcelExportService {
       compression: 'DEFLATE',
       compressionOptions: { level: 6 }
     });
+  }
+
+  /**
+   * Determina os índices de mês (0..11) que devem ser gravados para um ano específico.
+   * Garante inclusão do mês anterior e do mês de referência (inclusive em virada de ano),
+   * além de qualquer outro mês presente em `bills` para aquele ano/prefixo.
+   */
+  resolveMonthsToExport(
+    year: number,
+    bills: Record<string, BillData>,
+    prefix: 'agua_' | 'gas_' | '',
+    referenceMonth?: string
+  ): number[] {
+    const months = new Set<number>();
+
+    // Inclui todos os meses que possuem fatura registrada neste ano
+    const yearPrefix = `${prefix}${year}-`;
+    for (const key of Object.keys(bills || {})) {
+      if (!key.startsWith(yearPrefix)) continue;
+      const mStr = key.slice(yearPrefix.length);
+      if (/^\d{2}$/.test(mStr)) {
+        const idx = parseInt(mStr, 10) - 1;
+        if (idx >= 0 && idx <= 11 && bills[key]) {
+          months.add(idx);
+        }
+      }
+    }
+
+    // Garante explicitamente mês de referência e mês anterior quando informados
+    if (referenceMonth && /^\d{4}-\d{2}$/.test(referenceMonth)) {
+      const [refY, refM] = referenceMonth.split('-').map(n => parseInt(n, 10));
+      if (refY === year && refM >= 1 && refM <= 12) {
+        months.add(refM - 1);
+      }
+      const prevDate = new Date(refY, refM - 2, 1);
+      if (prevDate.getFullYear() === year) {
+        months.add(prevDate.getMonth());
+      }
+    }
+
+    return Array.from(months).sort((a, b) => a - b);
   }
 
   private recordReconciliationNote(
@@ -343,7 +388,7 @@ export class ControladoriaExcelExportService {
           const cons = Number(rCurr.calculatedConsumption ?? 0);
           const reading = rCurr.reading !== undefined && rCurr.reading !== null ? Number(rCurr.reading) : null;
           const virt = rCurr.virtual !== undefined && rCurr.virtual !== null ? Number(rCurr.virtual) : null;
-          const adj = rCurr.adjustment !== undefined && Number(rCurr.adjustment) !== 1 ? Number(rCurr.adjustment) : null;
+          const adj = rCurr.adjustment !== undefined && Number(rCurr.adjustment) !== 1 && Number(rCurr.adjustment) !== 0 ? Number(rCurr.adjustment) : null;
 
           if (reading !== null && (reading > 0 || cons > 0 || virt !== null)) {
             hasReading = true;
@@ -537,9 +582,16 @@ export class ControladoriaExcelExportService {
                     m === 0 ? gasMonthBaseCol(11) : gasMonthBaseCol(m - 1),
                     row.rowNum
                   );
-              const diff = reading - prevRead;
-              consInit = adjMult !== null ? diff * adjMult : diff;
-              consFcc = consInit * fcmVal;
+              if (reading < prevRead && Number(rCurr.calculatedConsumption ?? 0) > 0) {
+                const rolloverCons = Number(rCurr.calculatedConsumption);
+                setCellNumber(sheetData, doc, base + 1, row.rowNum, rolloverCons);
+                consInit = rolloverCons;
+                consFcc = rolloverCons * fcmVal;
+              } else {
+                const diff = reading - prevRead;
+                consInit = adjMult !== null ? diff * adjMult : diff;
+                consFcc = consInit * fcmVal;
+              }
             }
             if (adjMult !== null) setCellNumber(sheetData, doc, base + 2, row.rowNum, adjMult);
             else clearCellContent(adjMultCell);
@@ -661,7 +713,7 @@ export class ControladoriaExcelExportService {
           if (m > 0 && items[i]?.name) setCellString(sheetData, doc, base - 1, r, items[i].name);
         } else {
           setCellNumber(sheetData, doc, base + 8, r, 0);
-          if (m > 0) clearCellContent(findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base - 1, r));
+          if (m > 0) clearCellContent(findOrCreateCell(sheetData, doc, base - 1, r));
         }
       }
       setCellFormula(sheetData, doc, base + 8, 25, `SUM(${totCol}2:${totCol}20)`, totalCost);
@@ -695,9 +747,9 @@ export class ControladoriaExcelExportService {
       for (const row of rows) {
         const store = row.normLuc ? storesByNormLuc.get(row.normLuc) : undefined;
         const r = row.rowNum;
-        const readCell = findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base, r);
-        const virtCell = findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base + 2, r);
-        const adjCell = findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base + 3, r);
+        const readCell = findOrCreateCell(sheetData, doc, base, r);
+        const virtCell = findOrCreateCell(sheetData, doc, base + 2, r);
+        const adjCell = findOrCreateCell(sheetData, doc, base + 3, r);
 
         setCellFormula(
           sheetData,
@@ -725,13 +777,17 @@ export class ControladoriaExcelExportService {
 
           const fluxVal = Number(rObj?.fluxoCost ?? 0);
           if (fluxVal !== 0) setCellNumber(sheetData, doc, base + 7, r, fluxVal);
-          else clearCellContent(findOrCreateCell(findOrCreateRow(sheetData, doc, r), doc, base + 7, r));
+          else clearCellContent(findOrCreateCell(sheetData, doc, base + 7, r));
 
           const hasCurr = rObj?.reading !== undefined && rObj?.reading !== null;
           const hasManual = rObj?.virtual !== undefined && rObj?.virtual !== null;
           const prevRead = rPrev?.reading !== undefined && rPrev?.reading !== null
             ? Number(rPrev.reading)
-            : getCellNumericValue(m === 0 && prevYearDoc ? prevYearDoc : doc, m === 0 ? 3 : energiaMonthBaseCol(m - 1), r);
+            : getCellNumericValue(
+                m === 0 && prevYearDoc ? prevYearDoc : doc,
+                m === 0 && prevYearDoc ? energiaMonthBaseCol(11) : m === 0 ? 3 : energiaMonthBaseCol(m - 1),
+                r
+              );
 
           if (hasCurr) {
             const currRead = Number(rObj!.reading);

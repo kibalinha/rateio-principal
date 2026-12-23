@@ -135,4 +135,24 @@ describe('controladoria-excel-export.service & sheet helpers', () => {
     expect(indexed.size).toBe(1);
     expect(indexed.get('101')?.id).toBe('new');
   });
+
+  it('resolve dinamicamente mês anterior, mês atual (inclusive virada de ano) e meses presentes em bills', () => {
+    const service = new ControladoriaExcelExportService();
+    const bills: Record<string, BillData> = {
+      'agua_2026-08': makeBill(),
+      'agua_2026-09': makeBill(),
+      'agua_2026-12': makeBill(),
+      'agua_2027-01': makeBill()
+    };
+
+    expect(service.resolveMonthsToExport(2026, bills, 'agua_', '2026-09')).toEqual([7, 8, 11]);
+    expect(service.resolveMonthsToExport(2026, bills, 'agua_', '2027-01')).toEqual([7, 8, 11]);
+    expect(service.resolveMonthsToExport(2027, bills, 'agua_', '2027-01')).toEqual([0]);
+
+    // Mês anterior/atual dentro de 2026 mesmo se ainda não houver chave em bills
+    expect(service.resolveMonthsToExport(2026, {}, 'gas_', '2026-05')).toEqual([3, 4]);
+    // Virada de ano 2026-12 -> 2027-01
+    expect(service.resolveMonthsToExport(2026, {}, 'gas_', '2027-01')).toEqual([11]);
+    expect(service.resolveMonthsToExport(2027, {}, 'gas_', '2027-01')).toEqual([0]);
+  });
 });
