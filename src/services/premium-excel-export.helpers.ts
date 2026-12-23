@@ -100,6 +100,7 @@ interface SheetCell {
   v: string | number | null | undefined;
   s: CellStyleKey;
   t?: 'str' | 'num';
+  f?: string;
 }
 
 interface SheetRow {
@@ -144,6 +145,21 @@ function cStr(v: string | null | undefined, s: CellStyleKey = 'text'): SheetCell
 function cNum(v: number | null | undefined, s: CellStyleKey = 'num'): SheetCell {
   const num = Number(v);
   return { v: Number.isFinite(num) ? num : 0, s, t: 'num' };
+}
+
+function cFormula(
+  formula: string,
+  cachedValue: number | string,
+  s: CellStyleKey,
+  t: 'num' | 'str' = 'num'
+): SheetCell {
+  const cleanFormula = formula.startsWith('=') ? formula.slice(1) : formula;
+  return {
+    f: cleanFormula,
+    v: t === 'num' ? (Number.isFinite(Number(cachedValue)) ? Number(cachedValue) : 0) : String(cachedValue),
+    s,
+    t
+  };
 }
 
 function buildStylesXml(): string {
@@ -288,6 +304,15 @@ function buildWorksheetXml(sheet: SheetSpec): string {
         .map((cell, cIdx) => {
           const ref = `${colLetter(cIdx)}${rNum}`;
           const sAttr = ` s="${STYLE_INDEX[cell.s]}"`;
+          if (cell.f) {
+            const safeFormula = xmlEscape(cell.f);
+            if (cell.t === 'str') {
+              const safeVal = xmlEscape(String(cell.v ?? ''));
+              return `<c r="${ref}" t="str"${sAttr}><f>${safeFormula}</f><v>${safeVal}</v></c>`;
+            }
+            const numVal = typeof cell.v === 'number' && Number.isFinite(cell.v) ? cell.v : 0;
+            return `<c r="${ref}"${sAttr}><f>${safeFormula}</f><v>${numVal}</v></c>`;
+          }
           if (cell.v === null || cell.v === undefined || cell.v === '') {
             return `<c r="${ref}"${sAttr}/>`;
           }
@@ -441,7 +466,16 @@ function buildRateioSheet(options: CalculatorExcelOptions): SheetSpec {
   );
   const row4: SheetRow = { height: 28, cells: headers };
 
+  const firstDataRow = 5;
+  const lastDataRow = rowsData.length > 0 ? firstDataRow + rowsData.length - 1 : firstDataRow;
+  const totalRowNum = 5 + rowsData.length;
+  const deltaConsCol = isGas ? 'L' : 'K';
+  const deltaCostCol = isGas ? 'M' : 'L';
+  const varCol = isGas ? 'N' : 'M';
+  const pctCol = isGas ? 'P' : 'O';
+
   const dataRows: SheetRow[] = rowsData.map((row, idx) => {
+    const rNum = firstDataRow + idx;
     const zebra = idx % 2 === 1;
     const diff = calculateReadingDifference(row.currentReading || 0, row.prevReading || 0, !!row.isRollover);
     const deltaCons = (row.consumption || 0) - (row.prevConsumption || 0);
@@ -476,11 +510,11 @@ function buildRateioSheet(options: CalculatorExcelOptions): SheetSpec {
     }
 
     cells.push(
-      cNum(deltaCons, zebra ? 'numZebra' : 'num'),
-      cNum(deltaCost, zebra ? 'brlZebra' : 'brl'),
-      cNum(varRatio, highVar ? 'varAlert' : 'varOk'),
+      cFormula(`H${rNum}-E${rNum}`, deltaCons, zebra ? 'numZebra' : 'num'),
+      cFormula(`I${rNum}-F${rNum}`, deltaCost, zebra ? 'brlZebra' : 'brl'),
+      cFormula(`IF(F${rNum}>0,(I${rNum}-F${rNum})/F${rNum},0)`, varRatio, highVar ? 'varAlert' : 'varOk'),
       cNum(options.unitPrice || 0, zebra ? 'brl4Zebra' : 'brl4'),
-      cNum(pctShare, zebra ? 'pctZebra' : 'pct'),
+      cFormula(`IFERROR(I${rNum}/$I$${totalRowNum},0)`, pctShare, zebra ? 'pctZebra' : 'pct'),
       cStr(status.label, status.style),
       cStr(obs, zebra ? 'textZebra' : 'text')
     );
@@ -488,30 +522,39 @@ function buildRateioSheet(options: CalculatorExcelOptions): SheetSpec {
     return { height: 20, cells };
   });
 
-  // Linha de TOTAL
+  // Linha de TOTAL com fórmulas dinâmicas (SUM / IF)
+  const hasData = rowsData.length > 0;
   const totalCells: SheetCell[] = [
     cStr('TOTAL', 'totalLabel'),
     cStr('—', 'totalLabel'),
-    cStr(`${rowsData.length} Lojas`, 'totalLabel'),
+    cFormula(
+      hasData ? `COUNTA(A${firstDataRow}:A${lastDataRow})&" Lojas"` : '"0 Lojas"',
+      `${rowsData.length} Lojas`,
+      'totalLabel',
+      'str'
+    ),
     cStr('', 'totalNum'),
-    cNum(totalPrevCons, 'totalNum'),
-    cNum(totalPrevCost, 'totalBrl'),
+    hasData ? cFormula(`SUM(E${firstDataRow}:E${lastDataRow})`, totalPrevCons, 'totalNum') : cNum(0, 'totalNum'),
+    hasData ? cFormula(`SUM(F${firstDataRow}:F${lastDataRow})`, totalPrevCost, 'totalBrl') : cNum(0, 'totalBrl'),
     cStr('', 'totalNum'),
-    cNum(totalCurrCons, 'totalNum'),
-    cNum(totalCurrCost, 'totalBrl')
+    hasData ? cFormula(`SUM(H${firstDataRow}:H${lastDataRow})`, totalCurrCons, 'totalNum') : cNum(0, 'totalNum'),
+    hasData ? cFormula(`SUM(I${firstDataRow}:I${lastDataRow})`, totalCurrCost, 'totalBrl') : cNum(0, 'totalBrl')
   ];
   if (isGas) {
     const totalFluxo = rowsData.reduce((s, r) => s + (r.fluxoCost || 0), 0);
-    totalCells.push(cStr('—', 'totalLabel'), cNum(totalFluxo, 'totalBrl'));
+    totalCells.push(
+      cStr('—', 'totalLabel'),
+      hasData ? cFormula(`SUM(K${firstDataRow}:K${lastDataRow})`, totalFluxo, 'totalBrl') : cNum(0, 'totalBrl')
+    );
   } else {
     totalCells.push(cStr('', 'totalNum'));
   }
   totalCells.push(
-    cNum(totalDeltaCons, 'totalNum'),
-    cNum(totalDeltaCost, 'totalBrl'),
-    cNum(totalVarRatio, Math.abs(totalVarRatio) > 0.3 ? 'varAlert' : 'varOk'),
+    hasData ? cFormula(`SUM(${deltaConsCol}${firstDataRow}:${deltaConsCol}${lastDataRow})`, totalDeltaCons, 'totalNum') : cNum(0, 'totalNum'),
+    hasData ? cFormula(`SUM(${deltaCostCol}${firstDataRow}:${deltaCostCol}${lastDataRow})`, totalDeltaCost, 'totalBrl') : cNum(0, 'totalBrl'),
+    cFormula(`IF(F${totalRowNum}>0,(I${totalRowNum}-F${totalRowNum})/F${totalRowNum},0)`, totalVarRatio, Math.abs(totalVarRatio) > 0.3 ? 'varAlert' : 'varOk'),
     cNum(options.unitPrice || 0, 'totalBrl'),
-    cNum(totalCurrCost > 0 ? 1 : 0, 'totalPct'),
+    hasData ? cFormula(`SUM(${pctCol}${firstDataRow}:${pctCol}${lastDataRow})`, totalCurrCost > 0 ? 1 : 0, 'totalPct') : cNum(0, 'totalPct'),
     cStr('—', 'totalLabel'),
     cStr('', 'totalLabel')
   );
@@ -638,6 +681,16 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
     commonAreaCost: options.commonAreaCost || 0
   });
 
+  const isGas = options.utilityType === 'gas';
+  const hasData = rowsData.length > 0;
+  const firstRateioRow = 5;
+  const lastRateioRow = hasData ? firstRateioRow + rowsData.length - 1 : firstRateioRow;
+  const rateioTotalRow = 5 + rowsData.length;
+  const varCol = isGas ? 'N' : 'M';
+  const statusCol = isGas ? 'Q' : 'P';
+  const hasCostItems = options.costItems.length > 0;
+  const costTotalRow = 3 + options.costItems.length;
+
   const rows: SheetRow[] = [
     {
       height: 32,
@@ -651,7 +704,7 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
     {
       height: 19,
       cells: [
-        cStr(`Gerado em ${new Date().toLocaleString('pt-BR')}  •  Visão consolidada de fechamento e conciliação`, 'subtitle'),
+        cStr(`Gerado em ${new Date().toLocaleString('pt-BR')}  •  Visão consolidada com fórmulas dinâmicas`, 'subtitle'),
         cStr('', 'subtitle'),
         cStr('', 'subtitle'),
         cStr('', 'subtitle')
@@ -673,16 +726,26 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
         cStr('Mês de Referência', 'kpiLabel'),
         cStr(options.month, 'textCenter'),
         cStr('Total de Lojas no Rateio', 'kpiLabel'),
-        cNum(totalCount, 'kpiValue')
+        hasData
+          ? cFormula(`COUNTA('Rateio Antes x Depois'!A${firstRateioRow}:A${lastRateioRow})`, totalCount, 'kpiValue')
+          : cNum(0, 'kpiValue')
       ]
     },
     {
       height: 21,
       cells: [
         cStr('Valor Total da Fatura', 'kpiLabel'),
-        cNum(options.totalBill || 0, 'kpiBrl'),
+        hasCostItems
+          ? cFormula(`'Itens da Fatura'!B${costTotalRow}`, options.totalBill || 0, 'kpiBrl')
+          : cNum(options.totalBill || 0, 'kpiBrl'),
         cStr('Concluídas / Justificadas', 'kpiLabel'),
-        cNum(completedCount, 'kpiValue')
+        hasData
+          ? cFormula(
+              `COUNTIF('Rateio Antes x Depois'!${statusCol}${firstRateioRow}:${statusCol}${lastRateioRow},"Concluída")+COUNTIF('Rateio Antes x Depois'!${statusCol}${firstRateioRow}:${statusCol}${lastRateioRow},"Justificada*")`,
+              completedCount,
+              'kpiValue'
+            )
+          : cNum(0, 'kpiValue')
       ]
     },
     {
@@ -691,34 +754,57 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
         cStr(`Consumo Concessionária (${options.unit})`, 'kpiLabel'),
         cNum(options.totalConsumption || 0, 'kpiValue'),
         cStr('Pendentes de Leitura', 'kpiLabel'),
-        cNum(pendingCount, pendingCount > 0 ? 'kpiAlert' : 'kpiOk')
+        hasData
+          ? cFormula(
+              `COUNTIF('Rateio Antes x Depois'!${statusCol}${firstRateioRow}:${statusCol}${lastRateioRow},"Pendente")`,
+              pendingCount,
+              pendingCount > 0 ? 'kpiAlert' : 'kpiOk'
+            )
+          : cNum(0, 'kpiOk')
       ]
     },
     {
       height: 21,
       cells: [
         cStr('Preço Unitário Calculado', 'kpiLabel'),
-        cNum(options.unitPrice || 0, 'brl4'),
+        cFormula(`IFERROR(B6/B7,0)`, options.unitPrice || 0, 'brl4'),
         cStr('Fora da Banda ±30%', 'kpiLabel'),
-        cNum(highVarCount, highVarCount > 0 ? 'kpiAlert' : 'kpiOk')
+        hasData
+          ? cFormula(
+              `COUNTIF('Rateio Antes x Depois'!${varCol}${firstRateioRow}:${varCol}${lastRateioRow},">0.3")+COUNTIF('Rateio Antes x Depois'!${varCol}${firstRateioRow}:${varCol}${lastRateioRow},"<-0.3")`,
+              highVarCount,
+              highVarCount > 0 ? 'kpiAlert' : 'kpiOk'
+            )
+          : cNum(0, 'kpiOk')
       ]
     },
     {
       height: 21,
       cells: [
         cStr('Total Lojistas (Mês Anterior)', 'kpiLabel'),
-        cNum(totalPrevCost, 'brlAntes'),
+        cFormula(`'Rateio Antes x Depois'!F${rateioTotalRow}`, totalPrevCost, 'brlAntes'),
         cStr('Fora do SAP (Área Comum)', 'kpiLabel'),
-        cNum(excludedCount, 'kpiValue')
+        hasData
+          ? cFormula(
+              `COUNTIF('Rateio Antes x Depois'!${statusCol}${firstRateioRow}:${statusCol}${lastRateioRow},"Fora do SAP*")`,
+              excludedCount,
+              'kpiValue'
+            )
+          : cNum(0, 'kpiValue')
       ]
     },
     {
       height: 21,
       cells: [
         cStr('Total Lojistas (Mês Atual)', 'kpiLabel'),
-        cNum(options.totalDistributedCost || 0, 'brlDepois'),
+        cFormula(`'Rateio Antes x Depois'!I${rateioTotalRow}`, options.totalDistributedCost || 0, 'brlDepois'),
         cStr('Conciliação da Fatura', 'kpiLabel'),
-        cStr(reconciliation.isBalanced ? '✓ Fechada' : '⚠ Revisar', reconciliation.isBalanced ? 'kpiOk' : 'kpiAlert')
+        cFormula(
+          `IF(ABS(D11)<=0.05,"✓ Fechada","⚠ Revisar")`,
+          reconciliation.isBalanced ? '✓ Fechada' : '⚠ Revisar',
+          reconciliation.isBalanced ? 'kpiOk' : 'kpiAlert',
+          'str'
+        )
       ]
     },
     {
@@ -727,7 +813,7 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
         cStr('Ar-Condicionado (R$)', 'kpiLabel'),
         cNum(options.airConditioningCost || 0, 'brl'),
         cStr('Diferença / Resíduo (R$)', 'kpiLabel'),
-        cNum(reconciliation.diffAmount, reconciliation.isBalanced ? 'brl' : 'varAlert')
+        cFormula(`B6-D12`, reconciliation.diffAmount, reconciliation.isBalanced ? 'brl' : 'varAlert')
       ]
     },
     {
@@ -736,7 +822,7 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
         cStr('Áreas Comuns (R$)', 'kpiLabel'),
         cNum(options.commonAreaCost || 0, 'brl'),
         cStr('Total Rateado Fechado (R$)', 'kpiLabel'),
-        cNum(reconciliation.sumDistributed, 'kpiBrl')
+        cFormula(`B10+B11+B12`, reconciliation.sumDistributed, 'kpiBrl')
       ]
     }
   ];
@@ -752,6 +838,11 @@ function buildSummarySheet(options: CalculatorExcelOptions): SheetSpec {
 
 function buildCostItemsSheet(options: CalculatorExcelOptions): SheetSpec {
   const totalBill = options.totalBill || 0;
+  const hasItems = options.costItems.length > 0;
+  const firstItemRow = 3;
+  const lastItemRow = hasItems ? firstItemRow + options.costItems.length - 1 : firstItemRow;
+  const totalRowNum = 3 + options.costItems.length;
+
   const rows: SheetRow[] = [
     {
       height: 28,
@@ -772,13 +863,14 @@ function buildCostItemsSheet(options: CalculatorExcelOptions): SheetSpec {
   ];
 
   options.costItems.forEach((item, idx) => {
+    const rNum = firstItemRow + idx;
     const zebra = idx % 2 === 1;
     rows.push({
       height: 20,
       cells: [
         cStr(item.name, zebra ? 'textZebra' : 'text'),
         cNum(item.value || 0, zebra ? 'brlZebra' : 'brl'),
-        cNum(totalBill > 0 ? (item.value || 0) / totalBill : 0, zebra ? 'pctZebra' : 'pct')
+        cFormula(`IFERROR(B${rNum}/$B$${totalRowNum},0)`, totalBill > 0 ? (item.value || 0) / totalBill : 0, zebra ? 'pctZebra' : 'pct')
       ]
     });
   });
@@ -787,8 +879,8 @@ function buildCostItemsSheet(options: CalculatorExcelOptions): SheetSpec {
     height: 22,
     cells: [
       cStr('TOTAL DA FATURA', 'totalLabel'),
-      cNum(totalBill, 'totalBrl'),
-      cNum(totalBill > 0 ? 1 : 0, 'totalPct')
+      hasItems ? cFormula(`SUM(B${firstItemRow}:B${lastItemRow})`, totalBill, 'totalBrl') : cNum(0, 'totalBrl'),
+      hasItems ? cFormula(`SUM(C${firstItemRow}:C${lastItemRow})`, totalBill > 0 ? 1 : 0, 'totalPct') : cNum(0, 'totalPct')
     ]
   });
 
