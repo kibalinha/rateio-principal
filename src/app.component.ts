@@ -33,7 +33,7 @@ import { UserRole, AppView, AppView as View } from './models';
   }
 
   <!-- Mobile Header -->
-  <header class="md:hidden bg-slate-900 text-white px-4 py-3 flex justify-between items-center shadow-md z-[45] shrink-0 border-b border-slate-800">
+  <header class="md:hidden no-print bg-slate-900 text-white px-4 py-3 flex justify-between items-center shadow-md z-[45] shrink-0 border-b border-slate-800">
     <div class="flex items-center gap-2.5">
       <span class="text-accent text-xl">◆</span>
       <div>
@@ -355,7 +355,30 @@ import { UserRole, AppView, AppView as View } from './models';
         </div>
       </div>
     }
-    <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 md:mb-8 gap-2">
+    <!-- Cabeçalho exclusivo da versão impressa / PDF -->
+    <div class="print-only items-center justify-between border-b-2 border-slate-300 dark:border-slate-700 pb-3 mb-4">
+      <div class="flex items-center gap-2.5">
+        <span class="text-teal-600 dark:text-teal-400 text-2xl font-black">◆</span>
+        <div>
+          <div class="text-lg font-black tracking-tight text-slate-900 dark:text-white leading-tight">ShopRateio</div>
+          <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            Modo Visualizador •
+            @switch (currentView()) {
+              @case ('dashboard') { Visão Geral }
+              @case ('report') { Relatório por Loja }
+              @case ('calculator') { Rateio & Leituras }
+              @case ('stores') { Gestão de Lojas }
+            }
+          </div>
+        </div>
+      </div>
+      <div class="text-right text-[10px] font-mono text-slate-500 dark:text-slate-400">
+        <div class="uppercase tracking-wider font-bold text-slate-700 dark:text-slate-300">Relatório Executivo</div>
+        <div>Emitido em {{ printTimestamp() }}</div>
+      </div>
+    </div>
+
+    <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 md:mb-8 gap-2 no-print">
       <div>
         <h2 class="text-xl md:text-2xl font-bold text-slate-800 dark:text-white">
           @switch (currentView()) {
@@ -374,14 +397,21 @@ import { UserRole, AppView, AppView as View } from './models';
           }
         </p>
       </div>
-      <div class="flex items-center gap-2 no-print">
+      <div class="flex items-center gap-2 no-print flex-wrap">
         @if (authService.isViewer()) {
           <button type="button"
-            (click)="printView()"
-            class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-            title="Abrir versão limpa para impressão ou salvar em PDF">
+            (click)="printView('light')"
+            class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+            title="Gerar versão limpa para impressão / PDF no tema claro">
             <span>🖨️</span>
-            <span>Versão p/ Impressão</span>
+            <span>PDF Claro</span>
+          </button>
+          <button type="button"
+            (click)="printView('dark')"
+            class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-100 border border-slate-700 text-xs font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+            title="Gerar versão para impressão / PDF no tema escuro (ideal para apresentações em tela)">
+            <span>🌙</span>
+            <span>PDF Escuro</span>
           </button>
         }
       </div>
@@ -820,10 +850,57 @@ export class AppComponent {
     }
   }
 
-  printView() {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print();
+  printTimestamp = signal('');
+
+  printView(theme: 'light' | 'dark' = 'light') {
+    if (typeof window === 'undefined' || typeof window.print !== 'function') return;
+
+    const now = new Date();
+    this.printTimestamp.set(
+      now.toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    );
+
+    const root = document.documentElement;
+    const hadDark = root.classList.contains('dark');
+    const prevPrintTheme = root.getAttribute('data-print-theme');
+
+    const restoreTheme = () => {
+      if (hadDark) {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+      if (prevPrintTheme !== null) {
+        root.setAttribute('data-print-theme', prevPrintTheme);
+      } else {
+        root.removeAttribute('data-print-theme');
+      }
+      window.removeEventListener('afterprint', restoreTheme);
+    };
+
+    root.setAttribute('data-print-theme', theme);
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
     }
+
+    window.addEventListener('afterprint', restoreTheme, { once: true });
+
+    // Aguarda repaint do tema antes de abrir a visualização de impressão
+    setTimeout(() => {
+      try {
+        window.print();
+      } finally {
+        setTimeout(restoreTheme, 800);
+      }
+    }, 120);
   }
 
   confirmPassword() {

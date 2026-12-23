@@ -121,45 +121,142 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #475569; }
   z-index: 10;
 }
 
-/* Modo Apresentação / Impressão limpa (PDF) */
+/* Cabeçalho exclusivo para impressão/PDF */
+.print-only {
+  display: none;
+}
+
+/* Modo Apresentação / Impressão limpa (PDF Claro ou Escuro) */
+@page {
+  size: A4 landscape;
+  margin: 10mm 10mm 12mm 10mm;
+}
+
 @media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   aside,
   nav,
-  .no-print {
+  .no-print,
+  header.md\:hidden {
     display: none !important;
+  }
+
+  .print-only {
+    display: flex !important;
   }
 
   html,
   body,
+  app-root,
+  app-root > div,
   main {
-    background: #ffffff !important;
-    color: #0f172a !important;
+    display: block !important;
+    width: 100% !important;
     height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     overflow: visible !important;
-    padding: 0 !important;
+    position: static !important;
     margin: 0 !important;
+    padding: 0 !important;
   }
 
+  /* Remove qualquer recorte de containers flex/scroll internos */
+  .h-screen,
+  .min-h-screen,
   .overflow-hidden,
   .overflow-y-auto,
   .overflow-x-auto {
+    height: auto !important;
+    max-height: none !important;
     overflow: visible !important;
   }
 
+  /* Tema Claro para impressão */
+  html:not(.dark),
+  html:not(.dark) body,
+  html[data-print-theme="light"],
+  html[data-print-theme="light"] body,
+  html[data-print-theme="light"] app-root > div,
+  html[data-print-theme="light"] main {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  /* Tema Escuro para impressão */
+  html.dark,
+  html.dark body,
+  html[data-print-theme="dark"],
+  html[data-print-theme="dark"] body,
+  html[data-print-theme="dark"] app-root > div,
+  html[data-print-theme="dark"] main {
+    background: #020617 !important;
+    background-color: #020617 !important;
+    color: #f8fafc !important;
+  }
+
+  main {
+    padding: 4mm 2mm !important;
+  }
+
+  /* Evita sombras borradas na impressão */
   .shadow-sm,
   .shadow-md,
   .shadow-lg,
-  .shadow-xl {
+  .shadow-xl,
+  .shadow-2xl {
     box-shadow: none !important;
   }
 
+  /* Títulos nunca ficam órfãos no fim da página */
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  /* Tabelas com cabeçalho repetido em cada página e linhas inteiras */
   table {
-    page-break-inside: auto;
-    font-size: 10px !important;
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 9px !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  tfoot {
+    display: table-footer-group !important;
   }
 
   tr {
-    page-break-inside: avoid;
-    page-break-after: auto;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Gráficos e cards compactos não quebram no meio */
+  svg,
+  canvas,
+  img,
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Garante visualização compacta da grade em paisagem */
+  app-dashboard .grid,
+  app-store-report .grid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
