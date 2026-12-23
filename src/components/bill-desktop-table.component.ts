@@ -1,7 +1,6 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { CommonModule, CurrencyPipe, DecimalPipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { MeterPhotoRecord, UtilityType } from '../models';
+import { MeterPhotoRecord, StoreReading, UtilityType } from '../models';
 import {
   BillFieldStats,
   BillTableRow,
@@ -21,7 +20,7 @@ import {
 @Component({
   selector: 'app-bill-desktop-table',
   standalone: true,
-  imports: [CommonModule, FormsModule, CurrencyPipe, DecimalPipe],
+  imports: [CommonModule, CurrencyPipe, DecimalPipe],
   template: `
               <div class="hidden md:block print:block overflow-x-auto print:overflow-visible">
                 <table class="w-full text-left border-collapse text-sm">
@@ -269,11 +268,13 @@ import {
                               <input type="number" 
                                 step="0.0001" 
                                 inputmode="decimal"
-                                [ngModel]="item.currentReading" 
-                                (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'reading', value: $event })" 
-                                (blur)="readingBlur.emit(item.storeId)"
-                                (keyup.enter)="readingBlur.emit(item.storeId)"
-                                (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'reading' })" 
+                                [value]="getDraftDisplayValue(item.storeId, 'reading', item.currentReading)"
+                                (focus)="startDraft(item.storeId, 'reading', item.currentReading)"
+                                (input)="onDraftInput($event)"
+                                (blur)="commitDraft(item.storeId, 'reading')"
+                                (keydown.enter)="onDraftEnter(item.storeId, 'reading', $event)"
+                                (keydown.escape)="onDraftEscape(item.storeId, 'reading', item.currentReading, $event)"
+                                (paste)="onDraftPaste($event, item.storeId, 'reading')"
                                 [id]="'reading-input-' + item.storeId"
                                 class="w-full text-right bg-white dark:bg-slate-950 dark:text-white border-2 rounded-lg px-2 py-1 focus:ring-2 font-mono font-black tabular-nums transition-all text-xs"
                                 [class.border-rose-500]="item.validationAlert.severity === 'critical'"
@@ -359,26 +360,26 @@ import {
                       
                       @if (utilityType === 'luz') {
                           <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                              <input type="number" step="0.0001" [ngModel]="item.constant" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'constant', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'constant' })" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-600 dark:text-slate-300 disabled:opacity-50" placeholder="1">
+                              <input type="number" step="0.0001" [value]="getDraftDisplayValue(item.storeId, 'constant', item.constant)" (focus)="startDraft(item.storeId, 'constant', item.constant)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'constant')" (keydown.enter)="onDraftEnter(item.storeId, 'constant', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'constant', item.constant, $event)" (paste)="onDraftPaste($event, item.storeId, 'constant')" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-600 dark:text-slate-300 disabled:opacity-50" placeholder="1">
                           </td>
                       }
                       <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                          <input type="number" step="0.0001" [ngModel]="item.virtual" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'virtual', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'virtual' })" [disabled]="!canConfigure" class="w-full text-right bg-transparent border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 focus:border-teal-500 text-blue-600 dark:text-blue-400 placeholder-slate-300 disabled:border-none disabled:text-slate-400 font-semibold" placeholder="—" title="Consumo Virtual (override manual - deixe vazio para usar medição normal)">
+                          <input type="number" step="0.0001" [value]="getDraftDisplayValue(item.storeId, 'virtual', item.virtual)" (focus)="startDraft(item.storeId, 'virtual', item.virtual)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'virtual')" (keydown.enter)="onDraftEnter(item.storeId, 'virtual', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'virtual', item.virtual, $event)" (paste)="onDraftPaste($event, item.storeId, 'virtual')" [disabled]="!canConfigure" class="w-full text-right bg-transparent border border-slate-200 dark:border-slate-700 rounded px-1 py-0.5 focus:border-teal-500 text-blue-600 dark:text-blue-400 placeholder-slate-300 disabled:border-none disabled:text-slate-400 font-semibold" placeholder="—" title="Consumo Virtual (override manual - deixe vazio para usar medição normal)">
                       </td>
 
                       @if (utilityType === 'gas') {
                           <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                              <input type="number" step="0.000001" [ngModel]="item.adjustment" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'adjustment', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'adjustment' })" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-500 dark:text-slate-400 disabled:opacity-50" placeholder="1.347">
+                              <input type="number" step="0.000001" [value]="getDraftDisplayValue(item.storeId, 'adjustment', item.adjustment)" (focus)="startDraft(item.storeId, 'adjustment', item.adjustment)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'adjustment')" (keydown.enter)="onDraftEnter(item.storeId, 'adjustment', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'adjustment', item.adjustment, $event)" (paste)="onDraftPaste($event, item.storeId, 'adjustment')" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-500 dark:text-slate-400 disabled:opacity-50" placeholder="1.347">
                           </td>
                           <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                              <input type="number" step="0.01" [ngModel]="item.adjustmentAdd" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'adjustmentAdd', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'adjustmentAdd' })" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-600 dark:text-slate-300 disabled:opacity-50 font-mono" placeholder="0.00" title="Ajuste Adicional em R$ (soma ao valor final a pagar)">
+                              <input type="number" step="0.01" [value]="getDraftDisplayValue(item.storeId, 'adjustmentAdd', item.adjustmentAdd)" (focus)="startDraft(item.storeId, 'adjustmentAdd', item.adjustmentAdd)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'adjustmentAdd')" (keydown.enter)="onDraftEnter(item.storeId, 'adjustmentAdd', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'adjustmentAdd', item.adjustmentAdd, $event)" (paste)="onDraftPaste($event, item.storeId, 'adjustmentAdd')" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-600 dark:text-slate-300 disabled:opacity-50 font-mono" placeholder="0.00" title="Ajuste Adicional em R$ (soma ao valor final a pagar)">
                           </td>
                            <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                              <input type="number" step="0.000001" [ngModel]="item.fcm" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'fcm', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'fcm' })" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-500 dark:text-slate-400 disabled:opacity-50" placeholder="1.0727">
+                              <input type="number" step="0.000001" [value]="getDraftDisplayValue(item.storeId, 'fcm', item.fcm)" (focus)="startDraft(item.storeId, 'fcm', item.fcm)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'fcm')" (keydown.enter)="onDraftEnter(item.storeId, 'fcm', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'fcm', item.fcm, $event)" (paste)="onDraftPaste($event, item.storeId, 'fcm')" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-500 dark:text-slate-400 disabled:opacity-50" placeholder="1.0727">
                           </td>
                       } @else {
                           <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                            <input type="number" step="0.000001" [ngModel]="item.adjustment" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'adjustment', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'adjustment' })" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-500 dark:text-slate-400 disabled:opacity-50" placeholder="1">
+                            <input type="number" step="0.000001" [value]="getDraftDisplayValue(item.storeId, 'adjustment', item.adjustment)" (focus)="startDraft(item.storeId, 'adjustment', item.adjustment)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'adjustment')" (keydown.enter)="onDraftEnter(item.storeId, 'adjustment', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'adjustment', item.adjustment, $event)" (paste)="onDraftPaste($event, item.storeId, 'adjustment')" [disabled]="!canConfigure" class="w-full text-center bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-500 dark:text-slate-400 disabled:opacity-50" placeholder="1">
                           </td>
                       }
                       <td class="p-3 text-right font-mono border-r border-slate-100 dark:border-slate-800">
@@ -412,7 +413,7 @@ import {
                       </td>
                       @if (utilityType === 'gas') {
                           <td class="p-3 border-r border-slate-100 dark:border-slate-800">
-                              <input type="number" step="0.01" [ngModel]="item.fluxoCost" (ngModelChange)="readingChange.emit({ storeId: item.storeId, field: 'fluxoCost', value: $event })" (paste)="pasteCell.emit({ event: $event, storeId: item.storeId, field: 'fluxoCost' })" [disabled]="!canConfigure" class="w-full text-right bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-600 dark:text-slate-300 disabled:opacity-50" placeholder="0.00">
+                              <input type="number" step="0.01" [value]="getDraftDisplayValue(item.storeId, 'fluxoCost', item.fluxoCost)" (focus)="startDraft(item.storeId, 'fluxoCost', item.fluxoCost)" (input)="onDraftInput($event)" (blur)="commitDraft(item.storeId, 'fluxoCost')" (keydown.enter)="onDraftEnter(item.storeId, 'fluxoCost', $event)" (keydown.escape)="onDraftEscape(item.storeId, 'fluxoCost', item.fluxoCost, $event)" (paste)="onDraftPaste($event, item.storeId, 'fluxoCost')" [disabled]="!canConfigure" class="w-full text-right bg-transparent border-b border-transparent hover:border-slate-300 focus:border-teal-500 text-slate-600 dark:text-slate-300 disabled:opacity-50" placeholder="0.00">
                           </td>
                       }
                       <!-- Observação de Campo Desktop -->
@@ -631,6 +632,119 @@ export class BillDesktopTableComponent {
   @Output() resetStatusFilter = new EventEmitter<void>();
   @Output() applyDecimalTypo = new EventEmitter<{ storeId: string; suggestedReading: number }>();
   @Output() openMeterSwap = new EventEmitter<BillTableRow>();
+
+  private activeDraftKey: string | null = null;
+  private draftOriginal = '';
+  private draftValue = '';
+  private skipNextReadingBlurKey: string | null = null;
+
+  private getDraftKey(storeId: string, field: keyof StoreReading): string {
+    return `${storeId}:${String(field)}`;
+  }
+
+  private formatNumericValue(value: number | null | undefined): string {
+    return value === null || value === undefined ? '' : String(value);
+  }
+
+  getDraftDisplayValue(
+    storeId: string,
+    field: keyof StoreReading,
+    currentValue: number | null | undefined
+  ): string {
+    const key = this.getDraftKey(storeId, field);
+    if (this.activeDraftKey === key) {
+      return this.draftValue;
+    }
+    return this.formatNumericValue(currentValue);
+  }
+
+  startDraft(
+    storeId: string,
+    field: keyof StoreReading,
+    currentValue: number | null | undefined
+  ): void {
+    const key = this.getDraftKey(storeId, field);
+    if (this.skipNextReadingBlurKey === key) {
+      this.skipNextReadingBlurKey = null;
+    }
+    const formatted = this.formatNumericValue(currentValue);
+    this.activeDraftKey = key;
+    this.draftOriginal = formatted;
+    this.draftValue = formatted;
+  }
+
+  onDraftInput(event: Event): void {
+    const target = event.target as HTMLInputElement | null;
+    if (!target) return;
+    this.draftValue = target.value;
+  }
+
+  commitDraft(storeId: string, field: keyof StoreReading, fromEnter = false): void {
+    const key = this.getDraftKey(storeId, field);
+
+    if (!fromEnter && this.skipNextReadingBlurKey === key) {
+      this.skipNextReadingBlurKey = null;
+      return;
+    }
+
+    if (this.activeDraftKey === key) {
+      const nextValue = this.draftValue;
+      const changed = nextValue !== this.draftOriginal;
+      this.activeDraftKey = null;
+      this.draftOriginal = '';
+      this.draftValue = '';
+
+      if (changed) {
+        this.readingChange.emit({ storeId, field, value: nextValue });
+      }
+    }
+
+    if (field === 'reading') {
+      if (fromEnter) {
+        this.skipNextReadingBlurKey = key;
+      }
+      this.readingBlur.emit(storeId);
+    }
+  }
+
+  onDraftEnter(storeId: string, field: keyof StoreReading, event: Event): void {
+    event.preventDefault();
+    this.commitDraft(storeId, field, true);
+    const target = event.target as HTMLInputElement | null;
+    target?.blur();
+  }
+
+  onDraftEscape(
+    storeId: string,
+    field: keyof StoreReading,
+    currentValue: number | null | undefined,
+    event: Event
+  ): void {
+    event.preventDefault();
+    const key = this.getDraftKey(storeId, field);
+    if (this.activeDraftKey === key) {
+      this.activeDraftKey = null;
+      this.draftOriginal = '';
+      this.draftValue = '';
+    }
+    if (field === 'reading') {
+      this.skipNextReadingBlurKey = key;
+    }
+    const target = event.target as HTMLInputElement | null;
+    if (target) {
+      target.value = this.formatNumericValue(currentValue);
+      target.blur();
+    }
+  }
+
+  onDraftPaste(event: ClipboardEvent, storeId: string, field: keyof StoreReading): void {
+    this.pasteCell.emit({ event, storeId, field });
+    if (event.defaultPrevented && this.activeDraftKey === this.getDraftKey(storeId, field)) {
+      this.activeDraftKey = null;
+      this.draftOriginal = '';
+      this.draftValue = '';
+    }
+  }
 
   isHighVar(item: BillTableRow): boolean {
     return isBillRowHighVariation(item, {
