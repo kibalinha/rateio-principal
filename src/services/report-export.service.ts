@@ -8,6 +8,7 @@ import {
   renderStoreReportPdf,
   renderStoreVoucherPdf
 } from './report-voucher-pdf.helpers';
+import { buildPremiumCalculatorXlsxBuffer } from './premium-excel-export.helpers';
 
 export type { StoreVoucherData, CalculatorExcelOptions, PackageZipOptions };
 
@@ -213,6 +214,11 @@ export class ReportExportService {
     storesRows.push(totalsRow);
 
     const wsStores = XLSX.utils.json_to_sheet(storesRows);
+    const totalColsCount = Object.keys(storesRows[0] || {}).length;
+    if (totalColsCount > 0 && storesRows.length > 1) {
+      const lastColLetter = XLSX.utils.encode_col(totalColsCount - 1);
+      wsStores['!autofilter'] = { ref: `A1:${lastColLetter}${storesRows.length - 1}` };
+    }
     wsStores['!cols'] = [
       { wch: 12 },
       { wch: 14 },
@@ -294,17 +300,33 @@ export class ReportExportService {
   }
 
   exportCalculatorToExcel(options: CalculatorExcelOptions) {
-    const wb = this.buildCalculatorWorkbook(options);
     const fileName = `Rateio_${options.utilityLabel}_${options.month}.xlsx`;
-    XLSX.writeFile(wb, fileName);
+    void buildPremiumCalculatorXlsxBuffer(options)
+      .then(buffer => {
+        const blob = new Blob([new Uint8Array(buffer)], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      })
+      .catch(err => {
+        console.warn('[Excel Premium] Fallback para exportação padrão:', err);
+        const wb = this.buildCalculatorWorkbook(options);
+        XLSX.writeFile(wb, fileName);
+      });
   }
 
   // --- COMPLETE ZIP PACKAGE EXPORT (PLANILHA + FOTOS + MANIFESTO) ---
   async exportCompletePackageZip(options: PackageZipOptions): Promise<{ totalPhotos: number; fileName: string }> {
     const zip = new JSZip();
 
-    const wb = this.buildCalculatorWorkbook(options);
-    const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const excelBuffer = await buildPremiumCalculatorXlsxBuffer(options);
     const excelName = `Planilha_Rateio_${options.utilityLabel}_${options.month}.xlsx`;
     zip.file(excelName, excelBuffer);
 
