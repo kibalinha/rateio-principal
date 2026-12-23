@@ -264,7 +264,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
             }
 
             <!-- MOBILE INTERFACE -->
-            <div class="md:hidden">
+            <div class="md:hidden no-print">
               @if (facade.mobileViewMode() === 'cards') {
                 <app-bill-mobile-cards
                   [unit]="facade.getUnit()"
@@ -545,7 +545,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
       />
 
       <!-- Mobile Floating Quick Route Bar -->
-      <div class="md:hidden fixed bottom-16 left-3 right-3 z-30 pointer-events-none flex justify-center">
+      <div class="md:hidden no-print fixed bottom-16 left-3 right-3 z-30 pointer-events-none flex justify-center">
         <div class="pointer-events-auto bg-slate-900/90 text-white backdrop-blur-md px-3.5 py-2 rounded-full shadow-xl border border-slate-700 flex items-center gap-3 text-xs">
           <span class="flex items-center gap-1.5 font-medium">
             <span class="w-2 h-2 rounded-full" [class.bg-green-400]="facade.fieldStats().pending === 0" [class.bg-amber-400]="facade.fieldStats().pending > 0"></span>

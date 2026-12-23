@@ -23,9 +23,9 @@ import {
   standalone: true,
   imports: [CommonModule, FormsModule, CurrencyPipe, DecimalPipe],
   template: `
-              <div class="hidden md:block overflow-x-auto">
+              <div class="hidden md:block print:block overflow-x-auto print:overflow-visible">
                 <table class="w-full text-left border-collapse text-sm">
-                <thead class="sticky top-0 z-20 shadow-md backdrop-blur-md transition-all border-b-2"
+                <thead class="sticky print:static top-0 z-20 shadow-md print:shadow-none backdrop-blur-md transition-all border-b-2"
                        [class]="utilityType === 'luz' 
                          ? 'bg-slate-900/95 text-white border-amber-400' 
                          : (utilityType === 'gas' 

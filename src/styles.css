@@ -223,10 +223,25 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #475569; }
   }
 
   /* Tabelas com cabeçalho repetido em cada página e linhas inteiras */
+  app-bill-mobile-cards {
+    display: none !important;
+  }
+
+  app-bill-desktop-table > div {
+    display: block !important;
+    overflow: visible !important;
+    width: 100% !important;
+  }
+
+  app-bill-desktop-table thead {
+    position: static !important;
+  }
+
   table {
     width: 100% !important;
     border-collapse: collapse !important;
-    font-size: 9px !important;
+    font-size: 8.5px !important;
+    line-height: 1.25 !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
   }
@@ -242,6 +257,19 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #475569; }
   tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+  }
+
+  th,
+  td {
+    padding: 4px 5px !important;
+  }
+
+  /* Evita overflow de botões e ações interativas na tabela impressa */
+  app-bill-desktop-table button[title*="Comparar"],
+  app-bill-desktop-table button[title*="Espelho"],
+  app-bill-desktop-table button[title*="troca de medidor"],
+  app-bill-desktop-table button[title*="justificativa"] {
+    display: none !important;
   }
 
   /* Gráficos e cards compactos não quebram no meio */

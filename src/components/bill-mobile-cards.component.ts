@@ -26,7 +26,7 @@ import {
   template: `
                 <div class="flex flex-col divide-y divide-slate-200 dark:divide-slate-800 bg-slate-100 dark:bg-slate-950">
                   @for (item of rows; track item.storeId) {
-                     <div [id]="'store-card-' + item.storeId" class="p-4 bg-white dark:bg-slate-900 transition-colors"
+                     <div [id]="'store-card-' + item.storeId" class="p-4 bg-white dark:bg-slate-900 transition-colors print-avoid-break"
                           [class.border-l-4]="true"
                           [class.border-l-rose-500]="item.validationAlert.severity === 'critical'"
                           [class.border-l-amber-500]="item.validationAlert.severity === 'warning'"
