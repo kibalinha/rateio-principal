@@ -34,6 +34,8 @@ import { MeterSwapModalComponent } from './meter-swap-modal.component';
 import { AuditLogModalComponent } from './audit-log-modal.component';
 import { HighVariationReviewModalComponent } from './high-variation-review-modal.component';
 import { StoreComparisonModalComponent } from './store-comparison-modal.component';
+import { MultiMonthExportModalComponent } from './multi-month-export-modal.component';
+import { ReportExportService } from '../services/report-export.service';
 
 export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent };
 
@@ -73,7 +75,8 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
     MeterSwapModalComponent,
     AuditLogModalComponent,
     HighVariationReviewModalComponent,
-    StoreComparisonModalComponent
+    StoreComparisonModalComponent,
+    MultiMonthExportModalComponent
   ],
   template: `
     <div class="space-y-6 pb-20 md:pb-0">
@@ -118,6 +121,7 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (openAuditLog)="facade.openAuditLogModal()"
         (unfreezeMonth)="facade.unfreezeMonth()"
         (exportExcel)="facade.exportToExcel()"
+        (openMultiMonthExport)="showMultiMonthExportModal.set(true)"
         (exportControladoria)="facade.exportControladoria()"
         (exportHtml)="facade.exportInteractiveHtml()"
         (exportZip)="facade.exportPackageZip()"
@@ -626,11 +630,49 @@ export type { ExcelImportRowPreview, AnomalyModalData, ExcelImportSuccessEvent }
         (next)="navigateComparison(1)"
         (openVoucher)="openVoucherFromComparison($event)"
       />
+
+      <app-multi-month-export-modal
+        [isOpen]="showMultiMonthExportModal()"
+        [selectedMonth]="facade.selectedMonth()"
+        [utilityType]="facade.utilityType()"
+        [utilityLabel]="facade.billExportFacade.getUtilityExportLabel(facade.utilityType())"
+        [bills]="facade.historyService.getAllData()"
+        [isExporting]="isExportingMultiMonth()"
+        (close)="showMultiMonthExportModal.set(false)"
+        (confirmExport)="handleMultiMonthExport($event)"
+      />
     </div>
   `
 })
 export class BillCalculatorComponent implements OnDestroy {
   readonly facade = inject(BillCalculatorFacade);
+  private readonly reportExportService = inject(ReportExportService);
+
+  readonly showMultiMonthExportModal = signal(false);
+  readonly isExportingMultiMonth = signal(false);
+
+  async handleMultiMonthExport(months: string[]) {
+    if (this.isExportingMultiMonth() || months.length === 0) return;
+    this.isExportingMultiMonth.set(true);
+    try {
+      const type = this.facade.utilityType();
+      await this.reportExportService.exportMultiMonthToExcel({
+        utilityType: type,
+        utilityLabel: this.facade.billExportFacade.getUtilityExportLabel(type),
+        unit: this.facade.getUnit(),
+        months,
+        bills: this.facade.historyService.getAllData(),
+        stores: this.facade.storeService.stores()
+      });
+      this.facade.indexedDb.showToast(`📊 Excel Multi-Mês (${months.length} meses) gerado com sucesso!`);
+      this.showMultiMonthExportModal.set(false);
+    } catch (err) {
+      console.error('Erro ao exportar Excel Multi-Mês:', err);
+      this.facade.indexedDb.showToast('⚠️ Erro ao gerar o Excel Multi-Mês.');
+    } finally {
+      this.isExportingMultiMonth.set(false);
+    }
+  }
 
   readonly selectedComparisonStoreId = signal<string | null>(null);
   readonly selectedComparisonIndex = computed(() => {

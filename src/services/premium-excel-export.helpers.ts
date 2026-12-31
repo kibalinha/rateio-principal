@@ -96,19 +96,19 @@ const STYLE_INDEX: Record<CellStyleKey, number> = {
   kpiAlert: 43
 };
 
-interface SheetCell {
+export interface SheetCell {
   v: string | number | null | undefined;
   s: CellStyleKey;
   t?: 'str' | 'num';
   f?: string;
 }
 
-interface SheetRow {
+export interface SheetRow {
   cells: SheetCell[];
   height?: number;
 }
 
-interface SheetSpec {
+export interface SheetSpec {
   name: string;
   colWidths: number[];
   rows: SheetRow[];
@@ -118,7 +118,7 @@ interface SheetSpec {
   tabColor?: string;
 }
 
-function xmlEscape(value: string): string {
+export function xmlEscape(value: string): string {
   return value
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
     .replace(/&/g, '&amp;')
@@ -128,7 +128,7 @@ function xmlEscape(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function colLetter(index: number): string {
+export function colLetter(index: number): string {
   let n = index;
   let out = '';
   while (n >= 0) {
@@ -138,16 +138,16 @@ function colLetter(index: number): string {
   return out;
 }
 
-function cStr(v: string | null | undefined, s: CellStyleKey = 'text'): SheetCell {
+export function cStr(v: string | null | undefined, s: CellStyleKey = 'text'): SheetCell {
   return { v: v ?? '', s, t: 'str' };
 }
 
-function cNum(v: number | null | undefined, s: CellStyleKey = 'num'): SheetCell {
+export function cNum(v: number | null | undefined, s: CellStyleKey = 'num'): SheetCell {
   const num = Number(v);
   return { v: Number.isFinite(num) ? num : 0, s, t: 'num' };
 }
 
-function cFormula(
+export function cFormula(
   formula: string,
   cachedValue: number | string,
   s: CellStyleKey,
@@ -904,7 +904,10 @@ export async function buildPremiumCalculatorXlsxBuffer(
     buildAlertsSheet(options),
     buildCostItemsSheet(options)
   ];
+  return packWorkbookSheets(sheets);
+}
 
+export async function packWorkbookSheets(sheets: SheetSpec[]): Promise<Uint8Array> {
   const zip = new JSZip();
 
   const contentTypesOverrides = sheets

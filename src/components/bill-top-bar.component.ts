@@ -259,6 +259,17 @@ import { UtilityStatsSummary } from '../services/bill-calculator.helpers';
           }
         </button>
 
+        <!-- Botão Exportar Excel Multi-Mês (Período personalizado: 3m, 6m, 12m ou X meses) -->
+        <button
+          type="button"
+          (click)="openMultiMonthExport.emit()"
+          class="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          title="Exportar planilha Excel Premium com vários meses (3, 6, 12 ou quantidade personalizada)">
+          <span>📅</span>
+          <span class="hidden sm:inline">Excel Período</span>
+          <span class="sm:hidden">Período</span>
+        </button>
+
         <!-- Botão Planilha Controladoria (Água, Gás e Elétrica: modelo oficial 2026 + aba 2027) -->
         @if (utilityType === 'agua' || utilityType === 'gas' || utilityType === 'luz') {
           <button
@@ -425,6 +436,7 @@ export class BillTopBarComponent {
   @Output() openAuditLog = new EventEmitter<void>();
   @Output() unfreezeMonth = new EventEmitter<void>();
   @Output() exportExcel = new EventEmitter<void>();
+  @Output() openMultiMonthExport = new EventEmitter<void>();
   @Output() exportControladoria = new EventEmitter<void>();
   @Output() exportHtml = new EventEmitter<void>();
   @Output() exportZip = new EventEmitter<void>();

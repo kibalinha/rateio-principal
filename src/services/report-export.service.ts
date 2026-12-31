@@ -9,8 +9,12 @@ import {
   renderStoreVoucherPdf
 } from './report-voucher-pdf.helpers';
 import { buildPremiumCalculatorXlsxBuffer } from './premium-excel-export.helpers';
+import {
+  MultiMonthExcelOptions,
+  buildMultiMonthPremiumXlsxBuffer
+} from './premium-multi-month-excel.helpers';
 
-export type { StoreVoucherData, CalculatorExcelOptions, PackageZipOptions };
+export type { StoreVoucherData, CalculatorExcelOptions, PackageZipOptions, MultiMonthExcelOptions };
 
 @Injectable({
   providedIn: 'root'
@@ -320,6 +324,26 @@ export class ReportExportService {
         const wb = this.buildCalculatorWorkbook(options);
         XLSX.writeFile(wb, fileName);
       });
+  }
+
+  async exportMultiMonthToExcel(options: MultiMonthExcelOptions): Promise<boolean> {
+    if (!options.months || options.months.length === 0) return false;
+    const buffer = await buildMultiMonthPremiumXlsxBuffer(options);
+    const first = options.months[0];
+    const last = options.months[options.months.length - 1];
+    const fileName = `Rateio_${options.utilityLabel}_${first}_a_${last}_${options.months.length}m.xlsx`;
+    const blob = new Blob([new Uint8Array(buffer)], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return true;
   }
 
   // --- COMPLETE ZIP PACKAGE EXPORT (PLANILHA + FOTOS + MANIFESTO) ---
