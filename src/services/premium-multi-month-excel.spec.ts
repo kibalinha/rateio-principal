@@ -34,22 +34,24 @@ describe('premium-multi-month-excel.helpers', () => {
     expect(generateMonthRange('2027-02', 4)).toEqual(['2026-11', '2026-12', '2027-01', '2027-02']);
   });
 
-  it('resolve corretamente a chave da fatura por utilidade', () => {
+  it('resolve corretamente a chave da fatura por utilidade (luz_YYYY-MM e legado YYYY-MM)', () => {
     const bills: Record<string, BillData> = {
-      '2026-12': makeLuzBill(1000, 1000, 100, 50, 200, 50),
+      'luz_2026-12': makeLuzBill(1000, 1000, 100, 50, 200, 50),
+      '2026-11': makeLuzBill(900, 900, 90, 45, 180, 45),
       'agua_2026-12': makeLuzBill(500, 100, 10, 5, 20, 5),
       'gas_2026-12': makeLuzBill(300, 50, 10, 5, 20, 5)
     };
     expect(getBillForMonth(bills, 'luz', '2026-12')?.costItems[0].value).toBe(1000);
+    expect(getBillForMonth(bills, 'luz', '2026-11')?.costItems[0].value).toBe(900);
     expect(getBillForMonth(bills, 'agua', '2026-12')?.costItems[0].value).toBe(500);
     expect(getBillForMonth(bills, 'gas', '2026-12')?.costItems[0].value).toBe(300);
   });
 
-  it('gera XLSX multi-mês válido com 4 abas, AutoFilters, Freeze Panes e fórmulas dinâmicas', async () => {
+  it('gera XLSX multi-mês válido com 4 abas, valores reais (não zerados), AutoFilters, Freeze Panes e fórmulas dinâmicas', async () => {
     const bills: Record<string, BillData> = {
-      '2026-10': makeLuzBill(1000, 1000, 1000, 400, 2000, 600),
-      '2026-11': makeLuzBill(1200, 1200, 1450, 450, 2750, 750),
-      '2026-12': makeLuzBill(1500, 1500, 1950, 500, 3750, 1000)
+      'luz_2026-10': makeLuzBill(1000, 1000, 1000, 400, 2000, 600),
+      'luz_2026-11': makeLuzBill(1200, 1200, 1450, 450, 2750, 750),
+      'luz_2026-12': makeLuzBill(1500, 1500, 1950, 500, 3750, 1000)
     };
 
     const buffer = await buildMultiMonthPremiumXlsxBuffer({
@@ -66,6 +68,9 @@ describe('premium-multi-month-excel.helpers', () => {
     expect(summaryXml).toContain('<f>SUM(B4:B6)</f>');
     expect(summaryXml).toContain('<f>AVERAGE(B4:B6)</f>');
     expect(summaryXml).toContain('<f>IFERROR(B4/C4,0)</f>');
+    expect(summaryXml).toContain('<v>1000</v>');
+    expect(summaryXml).toContain('<v>1200</v>');
+    expect(summaryXml).toContain('<v>1500</v>');
 
     const costMatrixXml = await zip.file('xl/worksheets/sheet2.xml')!.async('string');
     expect(costMatrixXml).toContain('<autoFilter ref="A4:I6"/>');
@@ -73,6 +78,8 @@ describe('premium-multi-month-excel.helpers', () => {
     expect(costMatrixXml).toContain('<f>SUM(D5:F5)</f>');
     expect(costMatrixXml).toContain('<f>AVERAGE(D5:F5)</f>');
     expect(costMatrixXml).toContain('<f>SUM(D5:D6)</f>');
+    expect(costMatrixXml).toContain('<v>400</v>');
+    expect(costMatrixXml).toContain('<v>600</v>');
 
     const flatBaseXml = await zip.file('xl/worksheets/sheet4.xml')!.async('string');
     expect(flatBaseXml).toContain('<autoFilter ref="A3:J9"/>');

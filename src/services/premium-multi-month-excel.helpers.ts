@@ -77,8 +77,8 @@ export function getBillForMonth(
   utilityType: UtilityType,
   month: string
 ): BillData | undefined {
-  const key = utilityType === 'luz' ? month : `${utilityType}_${month}`;
-  return bills?.[key];
+  if (!bills) return undefined;
+  return bills[`${utilityType}_${month}`] || (utilityType === 'luz' ? bills[month] : undefined);
 }
 
 function getBillTotalConsumption(bill: BillData | undefined, utilityType: UtilityType): number {

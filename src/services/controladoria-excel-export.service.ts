@@ -684,7 +684,7 @@ export class ControladoriaExcelExportService {
 
     for (let m = 0; m < 12; m++) {
       const monthKey = `${year}-${String(m + 1).padStart(2, '0')}`;
-      const bill = bills[monthKey];
+      const bill = bills[`luz_${monthKey}`] || bills[monthKey];
       if (!hasEnergiaBillData(bill)) continue;
 
       const base = energiaMonthBaseCol(m);
@@ -739,7 +739,8 @@ export class ControladoriaExcelExportService {
       setCellNumber(sheetData, doc, labelColIdx, 33, acKwh);
 
       const readings = bill.readings ?? {};
-      const prevMonthBill = m > 0 ? bills[`${year}-${String(m).padStart(2, '0')}`] : bills[`${year - 1}-12`];
+      const prevMonthKey = m > 0 ? `${year}-${String(m).padStart(2, '0')}` : `${year - 1}-12`;
+      const prevMonthBill = bills[`luz_${prevMonthKey}`] || bills[prevMonthKey];
       const prevReadings = prevMonthBill?.readings ?? {};
       const rowConsMap = new Map<number, number>();
       let sumLojistasKwh = 0;
