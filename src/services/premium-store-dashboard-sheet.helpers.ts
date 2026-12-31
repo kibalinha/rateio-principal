@@ -37,7 +37,7 @@ function buildBarChartXml(params: {
   <c:lang val="pt-BR"/>
   <c:roundedCorners val="1"/>
   <c:chart>
-    <c:title>
+        <c:title>
       <c:tx>
         <c:rich>
           <a:bodyPr/>
@@ -48,11 +48,14 @@ function buildBarChartXml(params: {
               <a:rPr lang="pt-BR" b="1" sz="1200"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:rPr>
               <a:t>${xmlEscape(params.title)}</a:t>
             </a:r>
+            <a:endParaRPr lang="pt-BR" sz="1200"/>
           </a:p>
         </c:rich>
       </c:tx>
+      <c:layout/>
       <c:overlay val="0"/>
     </c:title>
+    <c:autoTitleDeleted val="0"/>
     <c:plotArea>
       <c:layout/>
       <c:barChart>
@@ -67,12 +70,14 @@ function buildBarChartXml(params: {
             <a:solidFill><a:srgbClr val="${params.barColorHex}"/></a:solidFill>
             <a:ln><a:noFill/></a:ln>
           </c:spPr>
+          <c:invertIfNegative val="0"/>
           <c:dLbls>
             <c:showLegendKey val="0"/>
             <c:showVal val="0"/>
             <c:showCatName val="0"/>
             <c:showSerName val="0"/>
             <c:showPercent val="0"/>
+            <c:showBubbleSize val="0"/>
           </c:dLbls>
           <c:cat>
             <c:strRef>
@@ -94,6 +99,14 @@ function buildBarChartXml(params: {
             </c:numRef>
           </c:val>
         </c:ser>
+        <c:dLbls>
+          <c:showLegendKey val="0"/>
+          <c:showVal val="0"/>
+          <c:showCatName val="0"/>
+          <c:showSerName val="0"/>
+          <c:showPercent val="0"/>
+          <c:showBubbleSize val="0"/>
+        </c:dLbls>
         <c:gapWidth val="85"/>
         <c:axId val="1001"/>
         <c:axId val="1002"/>
@@ -103,18 +116,24 @@ function buildBarChartXml(params: {
         <c:scaling><c:orientation val="minMax"/></c:scaling>
         <c:delete val="0"/>
         <c:axPos val="b"/>
-        <c:numFmt formatCode="General" sourceLinked="1"/>
         <c:majorTickMark val="none"/>
         <c:minorTickMark val="none"/>
         <c:tickLblPos val="nextTo"/>
-        <c:spPr><a:ln><a:solidFill><a:srgbClr val="CBD5E1"/></a:solidFill></a:ln></c:spPr>
+        <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="CBD5E1"/></a:solidFill></a:ln></c:spPr>
         <c:txPr>
           <a:bodyPr/>
           <a:lstStyle/>
-          <a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="475569"/></a:solidFill></a:defRPr></a:pPr></a:p>
+          <a:p>
+            <a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="475569"/></a:solidFill></a:defRPr></a:pPr>
+            <a:endParaRPr lang="pt-BR" sz="900"/>
+          </a:p>
         </c:txPr>
         <c:crossAx val="1002"/>
         <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+        <c:noMultiLvlLbl val="0"/>
       </c:catAx>
       <c:valAx>
         <c:axId val="1002"/>
@@ -132,17 +151,23 @@ function buildBarChartXml(params: {
         <c:txPr>
           <a:bodyPr/>
           <a:lstStyle/>
-          <a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="475569"/></a:solidFill></a:defRPr></a:pPr></a:p>
+          <a:p>
+            <a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="475569"/></a:solidFill></a:defRPr></a:pPr>
+            <a:endParaRPr lang="pt-BR" sz="900"/>
+          </a:p>
         </c:txPr>
         <c:crossAx val="1001"/>
         <c:crosses val="autoZero"/>
+        <c:crossBetween val="between"/>
       </c:valAx>
     </c:plotArea>
     <c:legend>
       <c:legendPos val="b"/>
+      <c:layout/>
       <c:overlay val="0"/>
     </c:legend>
     <c:plotVisOnly val="1"/>
+    <c:dispBlanksAs val="gap"/>
   </c:chart>
   <c:spPr>
     <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
@@ -153,15 +178,28 @@ function buildBarChartXml(params: {
 
 function buildDrawingXml(): string {
   const anchor = (relId: string, fromRow: number, toRow: number, id: number, name: string) => `
-  <xdr:twoCellAnchor>
-    <xdr:from><xdr:col>6</xdr:col><xdr:colOff>0</xdr:col><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
-    <xdr:to><xdr:col>14</xdr:col><xdr:colOff>0</xdr:col><xdr:row>${toRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+  <xdr:twoCellAnchor editAs="oneCell">
+    <xdr:from>
+      <xdr:col>6</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>${fromRow}</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:from>
+    <xdr:to>
+      <xdr:col>14</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>${toRow}</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:to>
     <xdr:graphicFrame macro="">
       <xdr:nvGraphicFramePr>
-        <xdr:cNvPr id="${id}" name="${name}"/>
+        <xdr:cNvPr id="${id}" name="${xmlEscape(name)}"/>
         <xdr:cNvGraphicFramePr/>
       </xdr:nvGraphicFramePr>
-      <xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
+      <xdr:xfrm>
+        <a:off x="0" y="0"/>
+        <a:ext cx="0" cy="0"/>
+      </xdr:xfrm>
       <a:graphic>
         <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
           <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${relId}"/>
@@ -172,7 +210,7 @@ function buildDrawingXml(): string {
   </xdr:twoCellAnchor>`;
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   ${anchor('rId1', 3, 17, 2, 'Grafico Valor Mensal')}
   ${anchor('rId2', 18, 32, 3, 'Grafico Consumo Mensal')}
 </xdr:wsDr>`;
