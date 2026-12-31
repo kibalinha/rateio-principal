@@ -11,6 +11,7 @@ import {
   colLetter,
   packWorkbookSheets
 } from './premium-excel-export.helpers';
+import { buildStoreDashboardSheet } from './premium-store-dashboard-sheet.helpers';
 
 export interface MultiMonthExcelOptions {
   utilityType: UtilityType;
@@ -605,11 +606,13 @@ export async function buildMultiMonthPremiumXlsxBuffer(
   options: MultiMonthExcelOptions
 ): Promise<Uint8Array> {
   const { summaries, orderedStores } = buildMonthSummaries(options);
+  const dashboard = buildStoreDashboardSheet(options, summaries, orderedStores, 5);
   const sheets: SheetSpec[] = [
     buildPeriodSummarySheet(options, summaries),
     buildEvolutionMatrixSheet(options, summaries, orderedStores, 'cost'),
     buildEvolutionMatrixSheet(options, summaries, orderedStores, 'consumption'),
-    buildFlatBaseSheet(options, summaries, orderedStores)
+    buildFlatBaseSheet(options, summaries, orderedStores),
+    dashboard.sheet
   ];
-  return packWorkbookSheets(sheets);
+  return packWorkbookSheets(sheets, dashboard.extraParts);
 }

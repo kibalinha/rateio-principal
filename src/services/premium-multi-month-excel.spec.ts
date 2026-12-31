@@ -84,12 +84,38 @@ describe('premium-multi-month-excel.helpers', () => {
     const flatBaseXml = await zip.file('xl/worksheets/sheet4.xml')!.async('string');
     expect(flatBaseXml).toContain('<autoFilter ref="A3:J9"/>');
 
+    const dashXml = await zip.file('xl/worksheets/sheet5.xml')!.async('string');
+    expect(dashXml).toContain('<dataValidation type="list"');
+    expect(dashXml).toContain('sqref="B4"');
+    expect(dashXml).toContain('INDEX(');
+    expect(dashXml).toContain('MATCH(');
+    expect(dashXml).toContain('<drawing r:id="rId1"/>');
+
+    expect(zip.file('xl/worksheets/_rels/sheet5.xml.rels')).not.toBeNull();
+    expect(zip.file('xl/drawings/drawing1.xml')).not.toBeNull();
+    expect(zip.file('xl/drawings/_rels/drawing1.xml.rels')).not.toBeNull();
+
+    const chart1Xml = await zip.file('xl/charts/chart1.xml')!.async('string');
+    expect(chart1Xml).toContain('Valor Gasto Mês a Mês (R$)');
+    expect(chart1Xml).toContain('<c:v>400</c:v>');
+    expect(chart1Xml).toContain('<c:v>450</c:v>');
+    expect(chart1Xml).toContain('<c:v>500</c:v>');
+
+    const chart2Xml = await zip.file('xl/charts/chart2.xml')!.async('string');
+    expect(chart2Xml).toContain('Consumo Mês a Mês (kWh)');
+
+    const contentTypes = await zip.file('[Content_Types].xml')!.async('string');
+    expect(contentTypes).toContain('/xl/drawings/drawing1.xml');
+    expect(contentTypes).toContain('/xl/charts/chart1.xml');
+    expect(contentTypes).toContain('/xl/charts/chart2.xml');
+
     const wb = XLSX.read(buffer, { type: 'array' });
     expect(wb.SheetNames).toEqual([
       'Resumo Período',
       'Evolução Custo (R$)',
       'Evolução Consumo',
-      'Base Detalhada'
+      'Base Detalhada',
+      'Dashboard Loja'
     ]);
   });
 });

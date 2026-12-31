@@ -116,6 +116,14 @@ export interface SheetSpec {
   autoFilter?: string;
   freeze?: { xSplit?: number; ySplit?: number; topLeftCell: string };
   tabColor?: string;
+  dataValidations?: Array<{ sqref: string; formula1: string }>;
+  drawingRelId?: string;
+}
+
+export interface ExtraWorkbookPart {
+  path: string;
+  content: string;
+  contentType?: string;
 }
 
 export function xmlEscape(value: string): string {
@@ -331,9 +339,21 @@ function buildWorksheetXml(sheet: SheetSpec): string {
   const mergesXml = sheet.merges?.length
     ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
     : '';
+  const dataValidationsXml = sheet.dataValidations?.length
+    ? `<dataValidations count="${sheet.dataValidations.length}">${sheet.dataValidations
+        .map(
+          dv =>
+            `<dataValidation type="list" allowBlank="0" showInputMessage="1" showErrorMessage="1" sqref="${dv.sqref}"><formula1>${xmlEscape(dv.formula1)}</formula1></dataValidation>`
+        )
+        .join('')}</dataValidations>`
+    : '';
+  const drawingXml = sheet.drawingRelId ? `<drawing r:id="${sheet.drawingRelId}"/>` : '';
+  const relNsAttr = sheet.drawingRelId
+    ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    : '';
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"${relNsAttr}>
   <sheetPr>${tabColorXml}<pageSetUpPr fitToPage="1"/></sheetPr>
   ${sheetViews}
   <sheetFormatPr defaultRowHeight="18"/>
@@ -341,8 +361,10 @@ function buildWorksheetXml(sheet: SheetSpec): string {
   <sheetData>${rowsXml}</sheetData>
   ${autoFilterXml}
   ${mergesXml}
+  ${dataValidationsXml}
   <pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>
   <pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/>
+  ${drawingXml}
 </worksheet>`;
 }
 
@@ -907,13 +929,21 @@ export async function buildPremiumCalculatorXlsxBuffer(
   return packWorkbookSheets(sheets);
 }
 
-export async function packWorkbookSheets(sheets: SheetSpec[]): Promise<Uint8Array> {
+export async function packWorkbookSheets(
+  sheets: SheetSpec[],
+  extraParts: ExtraWorkbookPart[] = []
+): Promise<Uint8Array> {
   const zip = new JSZip();
 
   const contentTypesOverrides = sheets
     .map(
       (_, i) =>
         `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .concat(
+      extraParts
+        .filter(p => !!p.contentType)
+        .map(p => `<Override PartName="/${p.path.replace(/^\/+/, '')}" ContentType="${p.contentType}"/>`)
     )
     .join('');
 
@@ -969,6 +999,10 @@ export async function packWorkbookSheets(sheets: SheetSpec[]): Promise<Uint8Arra
 
   sheets.forEach((s, i) => {
     zip.file(`xl/worksheets/sheet${i + 1}.xml`, buildWorksheetXml(s));
+  });
+
+  extraParts.forEach(part => {
+    zip.file(part.path.replace(/^\/+/, ''), part.content);
   });
 
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });

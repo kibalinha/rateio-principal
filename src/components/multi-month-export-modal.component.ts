@@ -121,9 +121,9 @@ import {
 
             <!-- Abas incluídas -->
             <div class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              <strong class="text-slate-700 dark:text-slate-200">4 abas geradas com fórmulas nativas:</strong>
+              <strong class="text-slate-700 dark:text-slate-200">5 abas geradas com fórmulas nativas e gráficos:</strong>
               <span class="block mt-0.5">
-                1. <em>Resumo Período</em> • 2. <em>Evolução Custo (R$)</em> • 3. <em>Evolução Consumo</em> • 4. <em>Base Detalhada</em> (pronta p/ filtros e Tabela Dinâmica).
+                1. <em>Resumo Período</em> • 2. <em>Evolução Custo (R$)</em> • 3. <em>Evolução Consumo</em> • 4. <em>Base Detalhada</em> • 5. <em>Dashboard Loja</em> (lista suspensa + 2 gráficos dinâmicos).
               </span>
             </div>
           </div>
